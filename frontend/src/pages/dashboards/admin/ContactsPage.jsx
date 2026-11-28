@@ -5,7 +5,7 @@ import {
   Eye, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown,
   Mail, Phone, Smartphone, MapPin, Users, Briefcase, Building2,
   LayoutGrid, List, Copy, Check, ArrowUp, ArrowDown, ArrowUpDown, Loader2,
-  HardHat, CalendarDays, User,
+  HardHat, CalendarDays, User, Clock, Power,
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
 import { createPortal } from 'react-dom'
@@ -304,6 +304,69 @@ function Pagination({ page, total, perPage, onPage, onPerPage }) {
   )
 }
 
+// ── Account activity helpers ───────────────────────────────────
+// last_login_at is saved in Philippine time; created_at comes from the database in UTC
+const parsePH  = s => { if (!s) return null; const d = new Date(String(s).replace(' ', 'T') + '+08:00'); return isNaN(d) ? null : d }
+const parseUTC = s => { if (!s) return null; const d = new Date(String(s).replace(' ', 'T') + 'Z'); return isNaN(d) ? null : d }
+const daysSince = d => d ? Math.floor((Date.now() - d) / 86400000) : null
+function ago(d) {
+  if (!d) return ''
+  const s = Math.floor((Date.now() - d) / 1000)
+  if (s < 60) return 'just now'
+  const m = Math.floor(s / 60); if (m < 60) return `${m}m ago`
+  const h = Math.floor(m / 60); if (h < 24) return `${h}h ago`
+  const days = Math.floor(h / 24); if (days < 30) return `${days} day${days === 1 ? '' : 's'} ago`
+  const mo = Math.floor(days / 30); if (mo < 12) return `${mo} month${mo === 1 ? '' : 's'} ago`
+  const y = Math.floor(days / 365); return `${y} year${y === 1 ? '' : 's'} ago`
+}
+const fmtDateTime = d => d ? d.toLocaleString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''
+const fmtDay = d => d ? d.toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }) : ''
+const NOT_ACTIVE_DAYS = 30
+
+/* On/off switch for the account status (Active / Inactive) */
+function StatusSwitch({ contact, busy, onToggle }) {
+  const on = contact.status === 'Active'
+  return (
+    <div className="flex items-center gap-2.5">
+      <button type="button" role="switch" aria-checked={on} aria-label={`${on ? 'Deactivate' : 'Activate'} ${contact.full_name}`}
+        disabled={busy} onClick={() => onToggle(contact)}
+        className={`relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:opacity-60 ${on ? 'bg-emerald-600' : 'bg-slate-300'}`}>
+        <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
+      </button>
+      <span className={`text-xs font-medium ${on ? 'text-slate-700' : 'text-slate-500'}`}>
+        {busy ? <Loader2 size={13} className="animate-spin" /> : (contact.status || 'Inactive')}
+      </span>
+    </div>
+  )
+}
+
+/* "Are you sure?" before switching an account off */
+function ConfirmDeactivate({ contact, busy, onCancel, onConfirm }) {
+  useEscapeAndLock(onCancel)
+  return createPortal(
+    <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
+      <div className="sc-fade absolute inset-0 bg-slate-900/30 backdrop-blur-[1px]" onClick={onCancel} />
+      <div role="alertdialog" aria-modal="true" aria-labelledby="deact-title"
+        className="sc-pop relative w-full max-w-sm bg-white rounded-2xl shadow-2xl ring-1 ring-slate-900/5 p-6">
+        <span className="w-11 h-11 rounded-full bg-red-50 text-red-600 flex items-center justify-center"><Power size={20} {...ICON} /></span>
+        <h3 id="deact-title" className="mt-4 text-base font-semibold text-slate-900">Deactivate this account?</h3>
+        <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
+          <span className="font-medium text-slate-900">{contact.full_name}</span> won’t be able to sign in until you turn the account back on.
+        </p>
+        <div className="mt-5 flex gap-2">
+          <button onClick={onCancel} disabled={busy} className={`${btnSecondary} flex-1`}>Cancel</button>
+          <button onClick={onConfirm} disabled={busy}
+            className="inline-flex flex-1 items-center justify-center gap-2 h-9 px-4 text-sm font-medium bg-red-600 hover:bg-red-700 text-white rounded-lg shadow-sm disabled:opacity-60">
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <Power size={16} {...ICON} />}
+            {busy ? 'Saving…' : 'Deactivate'}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}
+
 // ── Contact details modal ────────────────────────────────────────
 function ContactDrawer({ contact, jobOrders, onClose, onOpenJobOrders }) {
   const [tab, setTab] = useState('overview')
@@ -369,6 +432,42 @@ function ContactDrawer({ contact, jobOrders, onClose, onOpenJobOrders }) {
         <div className="flex-1 overflow-y-auto custom-scroll px-6 py-5">
           {tab === 'overview' ? (
             <div className="space-y-6">
+              <section>
+                <h4 className="text-sm font-semibold text-slate-900 mb-2">Account activity</h4>
+                {(() => {
+                  const last = parsePH(contact.last_login_at)
+                  const created = parseUTC(contact.created_at)
+                  const idle = daysSince(last)
+                  return (
+                    <>
+                      <dl className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+                        <div className="flex items-start gap-3 px-4 py-3">
+                          <Clock size={16} {...ICON} className="text-slate-400 mt-0.5 flex-shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <dt className="text-xs text-slate-500">Last active</dt>
+                            <dd className="text-sm text-slate-900 mt-0.5">
+                              {last ? <>{fmtDateTime(last)} <span className="text-slate-500">({ago(last)})</span></> : <span className="text-slate-500">Never signed in</span>}
+                            </dd>
+                          </div>
+                        </div>
+                        <div className="flex items-start gap-3 px-4 py-3">
+                          <CalendarDays size={16} {...ICON} className="text-slate-400 mt-0.5 flex-shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <dt className="text-xs text-slate-500">Account created</dt>
+                            <dd className="text-sm text-slate-900 mt-0.5">{created ? fmtDay(created) : '—'}</dd>
+                          </div>
+                        </div>
+                      </dl>
+                      {last && idle >= NOT_ACTIVE_DAYS && (
+                        <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
+                          <AlertCircle size={13} {...ICON} className="text-amber-500" />Not active lately. No sign-in for {idle} days.
+                        </p>
+                      )}
+                    </>
+                  )
+                })()}
+              </section>
+
               <section>
                 <h4 className="text-sm font-semibold text-slate-900 mb-2">Contact information</h4>
                 <dl className="rounded-xl border border-slate-200 divide-y divide-slate-100">
@@ -650,6 +749,8 @@ export default function ContactsPage() {
   const [errors,     setErrors]     = useState({})
   const [toast,      setToast]      = useState(null)
   const [form, setForm] = useState(EMPTY_FORM)
+  const [switching, setSwitching] = useState(null)   // id of the contact being switched on/off
+  const [confirmOff, setConfirmOff] = useState(null) // contact waiting for "Deactivate?"
 
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3000) }
   const f = (key, val) => { setForm(p => ({ ...p, [key]: val })); setErrors(e => ({ ...e, [key]: undefined })) }
@@ -758,6 +859,21 @@ export default function ContactsPage() {
     } catch (err) { showToast(err.message || 'Failed to create contact.', 'error') }
     setSaving(false)
   }
+
+  // Turn an account on (Active) or off (Inactive)
+  const setActive = async (c, active) => {
+    setSwitching(c.id)
+    try {
+      const d = await apiPost('/api/contacts/update.php', { id: c.id, status_id: active ? 1 : 2 })
+      if (!d.success) throw new Error(d.error)
+      setContacts(list => list.map(x => x.id === c.id ? { ...x, ...(d.contact || { status: active ? 'Active' : 'Inactive', status_id: active ? 1 : 2 }) } : x))
+      showToast(active ? `${c.full_name} can sign in again.` : `${c.full_name} was deactivated.`)
+      setConfirmOff(null)
+    } catch (e) { showToast(e.message || 'Could not change the account status.', 'error') }
+    setSwitching(null)
+  }
+  const onToggle = c => c.status === 'Active' ? setConfirmOff(c) : setActive(c, true)
+  const closeConfirmOff = useCallback(() => { if (!switching) setConfirmOff(null) }, [switching])
 
   const closeForm = useCallback(() => { setShowForm(false); setErrors({}) }, [])
   const closeDrawer = useCallback(() => setSelected(null), [])
@@ -919,7 +1035,7 @@ export default function ContactsPage() {
                             </span>
                           ) : <span className="text-slate-400">None</span>}
                         </td>
-                        <td className="px-5 py-3"><StatusBadge status={c.status} /></td>
+                        <td className="px-5 py-3"><StatusSwitch contact={c} busy={switching === c.id} onToggle={onToggle} /></td>
                         <td className="px-5 py-3">{rowActions(c)}</td>
                       </tr>
                     ))}
@@ -963,9 +1079,13 @@ export default function ContactsPage() {
         )}
       </section>
 
+      {confirmOff && (
+        <ConfirmDeactivate contact={confirmOff} busy={switching === confirmOff.id} onCancel={closeConfirmOff} onConfirm={() => setActive(confirmOff, false)} />
+      )}
+
       {selected && (
         <ContactDrawer
-          contact={selected}
+          contact={contacts.find(x => x.id === selected.id) || selected}
           jobOrders={jobsFor(selected)}
           onClose={closeDrawer}
           onOpenJobOrders={() => {

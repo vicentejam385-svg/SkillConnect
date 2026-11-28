@@ -227,6 +227,12 @@ try {
 
     rl_success($rlKey);
 
+    // Remember the sign-in time (Philippine time) for "Last active" in Contacts
+    try {
+        $pdo->prepare("UPDATE users SET last_login_at = ? WHERE id = ?")
+            ->execute([(new DateTime('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d H:i:s'), $row['id']]);
+    } catch (PDOException $e) { error_log('[SkillConnect] last_login_at: ' . $e->getMessage()); }
+
     // ── Build the user info ───────────────────────────────────
     $fullName = trim($row['first_name'] . ' ' . $row['last_name'] . ' ' . ($row['suffix'] ?? ''));
     $type     = $row['type'];        // superadmin | admin | worker | client

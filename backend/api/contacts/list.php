@@ -42,6 +42,8 @@ try {
             sp.name                AS specialization,
             u.status_id,
             s.label                AS status,
+            u.last_login_at,
+            u.created_at,
             lic.latest_license_expiry,
             CASE
                 WHEN lic.latest_license_expiry IS NULL THEN 'No License'
@@ -101,5 +103,6 @@ try {
     ]);
 } catch (PDOException $e) {
     http_response_code(500);
-    echo json_encode(['success' => false, 'error' => 'Database error.', 'detail' => $e->getMessage()]);
+    error_log('[SkillConnect] contacts/list: ' . $e->getMessage());
+    echo json_encode(['success' => false, 'error' => 'Database error.']);
 }

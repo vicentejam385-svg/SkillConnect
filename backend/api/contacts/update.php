@@ -80,6 +80,17 @@ try {
         $chk = $pdo->prepare("SELECT id FROM statuses WHERE id = ? AND entity = 'user'");
         $chk->execute([(int)$data['status_id']]);
         if (!$chk->fetch()) fail('Invalid status.', 422);
+        // Switching an account off: not while it has an ongoing job order (Scheduled / Active / In Progress)
+        if ((int)$data['status_id'] !== 1 && (int)$before['status_id'] === 1) {
+            $busy = $pdo->prepare("SELECT job_order_code FROM job_orders
+                                   WHERE (client_user_id = ? OR worker_user_id = ?) AND status_id IN (17, 21, 22)
+                                   ORDER BY id LIMIT 1");
+            $busy->execute([$id, $id]);
+            if ($code = $busy->fetchColumn()) {
+                $who = trim($before['first_name'] . ' ' . $before['last_name']);
+                fail($who . ' has an ongoing job order (' . $code . '). Finish or cancel it first.', 409);
+            }
+        }
         $set[]                = "`status_id` = :status_id";
         $params[':status_id'] = (int)$data['status_id'];
     }
@@ -135,6 +146,7 @@ try {
             NULL AS organisation_type,
             sp.name AS specialization,
             u.status_id, s.label AS status,
+            u.last_login_at, u.created_at,
             lic.latest_license_expiry,
             CASE
                 WHEN lic.latest_license_expiry IS NULL THEN 'No License'
