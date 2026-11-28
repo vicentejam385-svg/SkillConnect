@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useLocation, useNavigate as useRouterNavigate } from 'react-router-dom'
 import {
   CalendarDays, CalendarClock, Plus, Search, CheckCircle2, AlertCircle, X, ChevronLeft, ChevronRight,
@@ -225,7 +225,7 @@ export default function SchedulesPage() {
   // Opened from a job order ("Plan site visit")
   useEffect(() => {
     if (!planFor) return
-    setForm({ jobId: String(planFor) })
+    setForm({ jobId: String(planFor), fromJob: true })   // opened from the job order: the job is fixed
     navigate('/admin/scheduling', { replace: true, state: {} })
   }, [planFor]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -600,6 +600,119 @@ function VisitDetails({ visit, onClose, onEdit, onStatus, onOpenJob, onFinal, on
 }
 
 // ── Plan / edit a visit ────────────────────────────────────────
+// ── Philippine holidays (from the server, cached for the session) ──
+let HOLIDAY_CACHE = null
+function useHolidays() {
+  const [map, setMap] = useState(HOLIDAY_CACHE || {})
+  useEffect(() => {
+    if (HOLIDAY_CACHE) return
+    const y = new Date().getFullYear()
+    apiGet('/api/holidays/list.php', { from: y, to: y + 2 })
+      .then(d => { HOLIDAY_CACHE = Object.fromEntries((d.holidays || []).map(h => [h.date, h.name])); setMap(HOLIDAY_CACHE) })
+      .catch(() => {})
+  }, [])
+  return map
+}
+
+/* Small (i) icon: the details show only while the mouse is on it (or it has keyboard focus) */
+function InfoTip({ children, label = 'More info' }) {
+  const [pos, setPos] = useState(null)
+  const ref = useRef(null)
+  const show = () => {
+    const r = ref.current.getBoundingClientRect()
+    const W = 300
+    setPos({ left: Math.max(8, Math.min(r.left + r.width / 2 - W / 2, window.innerWidth - W - 8)), top: r.bottom + 8, width: W })
+  }
+  return (
+    <>
+      <button ref={ref} type="button" aria-label={label} onMouseEnter={show} onMouseLeave={() => setPos(null)} onFocus={show} onBlur={() => setPos(null)}
+        className="inline-flex items-center justify-center w-5 h-5 rounded-full text-slate-400 hover:text-slate-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+        <Info size={15} {...ICON} />
+      </button>
+      {pos && createPortal(
+        <div role="tooltip" style={{ position: 'fixed', top: pos.top, left: pos.left, width: pos.width }}
+          className="sc-pop z-[1200] pointer-events-none rounded-lg bg-slate-900 text-white text-xs leading-relaxed shadow-xl px-3 py-2.5">
+          {children}
+        </div>,
+        document.body
+      )}
+    </>
+  )
+}
+
+/* Calendar where Saturdays, Sundays, holidays and past days are greyed out */
+function DatePicker({ value, onChange, blockReason, invalid, placeholder = 'Pick a date' }) {
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState(null)
+  const base = value ? new Date(value + 'T00:00:00') : new Date()
+  const [month, setMonth] = useState(new Date(base.getFullYear(), base.getMonth(), 1))
+  const btnRef = useRef(null), popRef = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    const r = btnRef.current.getBoundingClientRect()
+    const W = 296, H = 352
+    const below = window.innerHeight - r.bottom > H + 8
+    setPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - W - 8)), top: below ? r.bottom + 6 : Math.max(8, r.top - H - 6), width: W })
+    const away = e => { if (!popRef.current?.contains(e.target) && !btnRef.current?.contains(e.target)) setOpen(false) }
+    const esc = e => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }
+    document.addEventListener('mousedown', away)
+    window.addEventListener('keydown', esc, true)
+    return () => { document.removeEventListener('mousedown', away); window.removeEventListener('keydown', esc, true) }
+  }, [open])
+  const first = new Date(month.getFullYear(), month.getMonth(), 1)
+  const days = []
+  for (let i = 0; i < first.getDay(); i++) days.push(null)
+  for (let d = 1; d <= new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate(); d++) days.push(new Date(month.getFullYear(), month.getMonth(), d))
+  const todayStr = dayKey(new Date())
+  return (
+    <>
+      <button ref={btnRef} type="button" onClick={() => setOpen(o => !o)}
+        className={`w-full h-10 px-3 flex items-center justify-between gap-2 text-sm border rounded-lg shadow-sm transition-colors text-left
+          ${invalid ? 'border-red-300 bg-red-50' : 'border-slate-200 bg-white hover:border-slate-300'} ${open ? 'border-emerald-500 ring-2 ring-emerald-500/20' : ''}`}>
+        <span className={value ? 'text-slate-900 tabular-nums' : 'text-slate-400'}>
+          {value ? new Date(value + 'T00:00:00').toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }) : placeholder}
+        </span>
+        <CalendarDays size={15} {...ICON} className="text-slate-400 flex-shrink-0" />
+      </button>
+      {open && pos && createPortal(
+        <div ref={popRef} style={{ position: 'fixed', top: pos.top, left: pos.left, width: pos.width }}
+          className="sc-pop z-[1200] bg-white rounded-xl shadow-xl ring-1 ring-slate-900/10 p-3 select-none">
+          <div className="flex items-center justify-between mb-2">
+            <button type="button" aria-label="Previous month" onClick={() => setMonth(m => new Date(m.getFullYear(), m.getMonth() - 1, 1))} className={iconBtn}><ChevronLeft size={16} {...ICON} /></button>
+            <p className="text-sm font-semibold text-slate-900">{month.toLocaleDateString('en-PH', { month: 'long', year: 'numeric' })}</p>
+            <button type="button" aria-label="Next month" onClick={() => setMonth(m => new Date(m.getFullYear(), m.getMonth() + 1, 1))} className={iconBtn}><ChevronRight size={16} {...ICON} /></button>
+          </div>
+          <div className="grid grid-cols-7 text-center text-[11px] font-medium text-slate-400 mb-1">
+            {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map(d => <span key={d} className="py-1">{d}</span>)}
+          </div>
+          <div className="grid grid-cols-7 gap-0.5">
+            {days.map((d, i) => {
+              if (!d) return <span key={i} />
+              const s = dayKey(d)
+              const why = blockReason(s)
+              const sel = s === value
+              return (
+                <button key={s} type="button" disabled={!!why} title={why || undefined} onClick={() => { onChange(s); setOpen(false) }}
+                  className={`relative h-9 rounded-md text-sm tabular-nums transition-colors
+                    ${sel ? 'bg-emerald-600 text-white font-semibold' : why ? 'text-slate-300 bg-slate-50 cursor-not-allowed' : 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-700'}
+                    ${s === todayStr && !sel ? 'ring-1 ring-inset ring-emerald-300' : ''}`}>
+                  {d.getDate()}
+                  {why && why.startsWith('Holiday') && <span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-red-300" />}
+                </button>
+              )
+            })}
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
+            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-slate-100" />Weekend / past</span>
+            <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-red-300" />Holiday</span>
+          </div>
+        </div>,
+        document.body
+      )}
+    </>
+  )
+}
+
 function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   const editing = initial.visit || null
   const startDT = editing ? parseDT(editing.start_time) : null
@@ -616,9 +729,17 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   const [saving, setSaving] = useState(false)
   const [tried,  setTried]  = useState(false)
   const [mode,   setMode]   = useState('auto')   // ocular on a Scheduled job: 'auto' (customer and worker agree) or 'manual'
+  const holidays = useHolidays()
+  const jobLocked = !!editing || !!initial.fromJob
 
   const job = jobs.find(j => String(j.id) === String(jobId)) || null
   const todayKey = dayKey(new Date())
+  const dateBlock = s => {
+    if (s < todayKey) return 'Past date'
+    if (isWeekend(s)) return 'Weekend'
+    if (holidays[s]) return `Holiday: ${holidays[s]}`
+    return null
+  }
   const endTime = addMinutes(time || '09:00', Number(length) || 60)
   const start = date && time ? `${date} ${time}:00` : ''
   const end   = date && time ? `${date} ${endTime}:00` : ''
@@ -663,6 +784,7 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   if (!type) missing.type = 'Choose the type of visit.'
   if (!date) missing.date = 'Pick a date.'
   else if (isWeekend(date)) missing.date = 'Site visits are Monday to Friday only.'
+  else if (holidays[date]) missing.date = `No site visits on holidays (${holidays[date]}).`
   else if (date < todayKey) missing.date = 'Pick today or a later date.'
   if (!time) missing.time = 'Pick a start time.'
   else if (endTime <= time) missing.time = 'The visit must end on the same day.'
@@ -708,16 +830,30 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
         {/* Job order */}
         <div>
           <label className={labelCls}>Job order</label>
-          <div className="relative">
-            <select className={`${selectCls} ${err('job') ? errCls : ''}`} value={jobId} disabled={!!editing}
-              onChange={e => { setJobId(e.target.value); setWorker(''); setType('') }}>
-              <option value="">Select a job order</option>
-              {jobs.map(j => (
-                <option key={j.id} value={j.id}>{j.job_order_code} · {j.service || j.description || 'Job'} · {j.client_name || '—'} · {j.status}</option>
-              ))}
-            </select>
-            <Chev />
-          </div>
+          {jobLocked ? (
+            <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+              <span className="w-8 h-8 rounded-lg bg-white ring-1 ring-slate-200 text-slate-500 flex items-center justify-center flex-shrink-0"><Briefcase size={15} {...ICON} /></span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-900 truncate">
+                  {job ? job.job_order_code : (editing?.job_order_code || 'Job order')}
+                  <span className="font-normal text-slate-500"> · {job ? (job.service || job.description || 'Job') : ''}</span>
+                </p>
+                <p className="text-xs text-slate-500 truncate">{job ? `${job.client_name || '—'} · ${job.status}` : ''}</p>
+              </div>
+              <span className="text-[11px] text-slate-400 flex-shrink-0">Fixed</span>
+            </div>
+          ) : (
+            <div className="relative">
+              <select className={`${selectCls} ${err('job') ? errCls : ''}`} value={jobId}
+                onChange={e => { setJobId(e.target.value); setWorker(''); setType('') }}>
+                <option value="">Select a job order</option>
+                {jobs.map(j => (
+                  <option key={j.id} value={j.id}>{j.job_order_code} · {j.service || j.description || 'Job'} · {j.client_name || '—'} · {j.status}</option>
+                ))}
+              </select>
+              <Chev />
+            </div>
+          )}
           {fieldError('job')}
           {!jobs.length && <p className="text-xs text-slate-500 mt-1.5">Only job orders that are Under Review, Scheduled or In Progress can have a site visit. 1-day jobs have no site visits.</p>}
           {job && (
@@ -728,7 +864,14 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
         {/* Type */}
         {jobId && (
           <div>
-            <p className={labelCls}>Type of visit</p>
+            <div className="flex items-center gap-1.5 mb-1.5">
+              <p className="text-sm font-medium text-slate-700">Type of visit</p>
+              <InfoTip label="About the visit types">
+                <ul className="space-y-1.5 list-disc pl-4 marker:text-slate-400">
+                  {Object.entries(TYPES).map(([k, t]) => <li key={k}><span className="font-semibold">{t.label}:</span> {t.hint}</li>)}
+                </ul>
+              </InfoTip>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {(opts.allowed_types.length ? opts.allowed_types : (editing?.visit_type ? [editing.visit_type] : [])).map(t => {
                 const on = type === t
@@ -736,7 +879,6 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
                   <button key={t} type="button" onClick={() => setType(t)} aria-pressed={on}
                     className={`text-left rounded-lg border px-3.5 py-3 transition-colors ${on ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
                     <span className="block text-sm font-medium text-slate-900">{TYPES[t].label}</span>
-                    <span className="block text-xs text-slate-500 mt-0.5">{TYPES[t].hint}</span>
                   </button>
                 )
               })}
@@ -748,25 +890,28 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
         {/* Ocular on a Scheduled job: automatic date or set it yourself */}
         {canAuto && (
           <div>
-            <p className={labelCls}>Date</p>
+            <div className="flex items-center gap-1.5 mb-1.5">
+              <p className="text-sm font-medium text-slate-700">Date</p>
+              <InfoTip label="About setting the date">
+                <ul className="space-y-1.5 list-disc pl-4 marker:text-slate-400">
+                  <li><span className="font-semibold">Automatic:</span> a free weekday between {fmtDate(parseDT(`${String(job.start_date).slice(0, 10)} 00:00`), { month: 'short', day: 'numeric' })} and {fmtDate(parseDT(`${String(job.end_date).slice(0, 10)} 00:00`))} (9:00–11:00 AM, with {job.worker_name || 'the assigned worker'}) is sent to the customer, then the worker. They can suggest other dates.</li>
+                  <li><span className="font-semibold">Set the date myself:</span> pick the date, time and worker now. The worker is told right away.</li>
+                  <li>No Saturdays, Sundays or holidays.</li>
+                </ul>
+              </InfoTip>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[
-                ['auto', 'Automatic (recommended)', 'A free weekday between the job dates is sent to the customer, then the worker. They can suggest other dates.'],
-                ['manual', 'Set the date myself', 'Pick the date, time and worker now. The worker is told right away.'],
-              ].map(([k, title, hint]) => (
+                ['auto', 'Automatic (recommended)'],
+                ['manual', 'Set the date myself'],
+              ].map(([k, title]) => (
                 <button key={k} type="button" onClick={() => setMode(k)} aria-pressed={mode === k}
                   className={`text-left rounded-lg border px-3.5 py-3 transition-colors ${mode === k ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
                   <span className="block text-sm font-medium text-slate-900">{title}</span>
-                  <span className="block text-xs text-slate-500 mt-0.5">{hint}</span>
                 </button>
               ))}
             </div>
-            {auto && (
-              <p className="text-xs text-slate-500 mt-2 flex items-start gap-1.5">
-                <Info size={13} {...ICON} className="mt-0.5 flex-shrink-0" />
-                Between {fmtDate(parseDT(`${String(job.start_date).slice(0, 10)} 00:00`), { month: 'short', day: 'numeric' })} and {fmtDate(parseDT(`${String(job.end_date).slice(0, 10)} 00:00`))}, 9:00–11:00 AM, with {job.worker_name || 'the assigned worker'}.
-              </p>
-            )}
+
           </div>
         )}
 
@@ -775,9 +920,8 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label className={labelCls}>Date</label>
-            <input type="date" min={todayKey} className={`${inputCls} ${err('date') ? errCls : ''}`} value={date} onChange={e => setDate(e.target.value)} />
+            <DatePicker value={date} onChange={setDate} blockReason={dateBlock} invalid={!!err('date')} />
             {fieldError('date')}
-            {!err('date') && date && isWeekend(date) && <p className="text-xs text-red-600 mt-1.5">Weekends aren't allowed.</p>}
           </div>
           <div>
             <label className={labelCls}>Start time</label>
@@ -841,7 +985,7 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
       <div className="flex items-center justify-between gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex-shrink-0">
         {tried && !auto && Object.keys(missing).length
           ? <p className="hidden sm:flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={14} {...ICON} />Fill in the required fields.</p>
-          : <span className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500"><CalendarX2 size={14} {...ICON} />No weekends</span>}
+          : <span className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500"><CalendarX2 size={14} {...ICON} />No weekends or holidays</span>}
         <div className="flex gap-2 w-full sm:w-auto">
           <button onClick={onClose} disabled={saving} className={`${btnSecondary} flex-1 sm:flex-none`}>Cancel</button>
           <button onClick={save} disabled={saving} className={`${btnPrimary} flex-1 sm:flex-none`}>

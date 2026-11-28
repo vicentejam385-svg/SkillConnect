@@ -17,6 +17,7 @@
 
 require_once __DIR__ . '/job-order-status.php';
 require_once __DIR__ . '/job-offers.php';   // email sending + license column helper
+require_once __DIR__ . '/holidays.php';     // no site visits on holidays
 
 if (!defined('SV_PENDING')) {
     define('SV_PENDING', 11);
@@ -108,6 +109,7 @@ function svCheckSlot(?string $start, ?string $end, bool $allowPast = false): ?st
     if (substr($start, 0, 10) !== substr($end, 0, 10)) return 'A site visit must start and end on the same day.';
     $dow = (int)(new DateTime($start, jobOrderTz()))->format('N'); // 1 = Monday ... 7 = Sunday
     if ($dow >= 6) return 'Site visits are Monday to Friday only.';
+    if ($h = (phHolidays((int)substr($start, 0, 4))[substr($start, 0, 10)] ?? null)) return 'No site visits on holidays (' . $h . ').';
     if (!$allowPast && $start <= jobOrderNow()) return 'Pick a time later than now.';
     return null;
 }
@@ -272,6 +274,7 @@ function svCheckProposedDate(PDO $pdo, string $date, ?string $jobStart, ?string 
     $d = DateTime::createFromFormat('!Y-m-d', $date, jobOrderTz());
     if (!$d || $d->format('Y-m-d') !== $date) return 'Pick a valid date.';
     if ((int)$d->format('N') >= 6) return 'Site visits are Monday to Friday only.';
+    if ($h = (phHolidays((int)substr($date, 0, 4))[$date] ?? null)) return 'No site visits on holidays (' . $h . '). Please pick another date.';
     if ($date < svTomorrow()) return 'Pick a date from tomorrow onwards.';
     if ($jobStart && $date < substr($jobStart, 0, 10)) return 'Pick a date on or after the job start date (' . svFmtDay($jobStart) . ').';
     if ($jobEnd && $date > substr($jobEnd, 0, 10)) return 'Pick a date on or before the job end date (' . svFmtDay($jobEnd) . ').';
@@ -294,6 +297,7 @@ function svPickRandomDay(PDO $pdo, array $jo, int $workerId): ?string
     $d    = new DateTime($from, jobOrderTz());
     for ($i = 0; $i < 366 && $d->format('Y-m-d') <= $to; $i++, $d->modify('+1 day')) {
         if ((int)$d->format('N') >= 6) continue;
+        if (isset(phHolidays((int)$d->format('Y'))[$d->format('Y-m-d')])) continue;   // skip holidays
         $days[] = $d->format('Y-m-d');
     }
     // Try the days in random order; the first one without another visit wins
