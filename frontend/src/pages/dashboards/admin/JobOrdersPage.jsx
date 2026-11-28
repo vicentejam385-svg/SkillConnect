@@ -816,10 +816,10 @@ export default function JobOrdersPage() {
             <div className="hidden lg:block">
               <table className="w-full table-fixed text-sm">
                 <colgroup>
-                  <col className="w-[32%] xl:w-[28%]" />
-                  <col className="w-[22%] xl:w-[19%]" />
-                  <col className="w-[22%] xl:w-[19%]" />
-                  <col className="hidden xl:table-column xl:w-[12%]" />
+                  <col className="w-[32%] xl:w-[24%]" />
+                  <col className="w-[22%] xl:w-[18%]" />
+                  <col className="w-[22%] xl:w-[18%]" />
+                  <col className="hidden xl:table-column xl:w-[18%]" />
                   <col />
                   <col className="w-[56px] xl:w-[104px]" />
                 </colgroup>
@@ -872,13 +872,10 @@ export default function JobOrdersPage() {
                           </button>
                         )}
                       </td>
-                      <td className="hidden xl:table-cell px-3 py-3">
-                        {jobRangeText(jo) ? (
-                          <>
-                            <span className="block truncate text-slate-700" title={`Estimated contract: ${jobRangeText(jo)}`}>{jobRangeText(jo)}</span>
-                            <span className="block truncate text-xs text-slate-400">{jo.contract_type ? `Set: ${jo.contract_type}` : 'Dates not set yet'}</span>
-                          </>
-                        ) : jo.contract_type ? <span className="block truncate text-slate-700" title={jo.contract_type}>{jo.contract_type}</span> : <span className="text-slate-400">—</span>}
+                      <td className="hidden xl:table-cell px-3 py-3 align-middle whitespace-nowrap">
+                        {jobRangeText(jo) || jo.contract_type
+                          ? <span className="text-slate-700" title={jobRangeText(jo) ? `Estimated contract: ${jobRangeText(jo)}` : undefined}>{jobRangeText(jo) || jo.contract_type}</span>
+                          : <span className="text-slate-400">—</span>}
                       </td>
 
                       <td className="px-3 py-3"><StatusBadge status={jo.status} /><FlagBadges jo={jo} /></td>
