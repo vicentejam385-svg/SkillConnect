@@ -543,6 +543,10 @@ export default function JobOrdersPage() {
     if (!row?.min_contract_type_id || !row?.max_contract_type_id) return null
     return { minId: Number(row.min_contract_type_id), maxId: Number(row.max_contract_type_id), minName: row.min_contract_type, maxName: row.max_contract_type }
   }
+  // Service of a job order (same rule as the edit form)
+  const jobService = jo => jo.service || inquiries.find(inq => String(inq.id) === String(jo.inquiry_id))?.reason || jo.description || ''
+  const jobRangeText = jo => { const r = contractRange(jobService(jo)); return r ? `${r.minName} – ${r.maxName}` : '' }
+
   const suggestedContractId = (service) => {
     if (!service || contractRange(service)) return ''   // services with an estimate: the end date decides the contract
     const row = serviceDefaults.find(s => String(s.service).toLowerCase() === String(service).toLowerCase())
@@ -839,7 +843,7 @@ export default function JobOrdersPage() {
                           <span className="min-w-0 flex-1">
                             <span className="block font-medium text-slate-900 group-hover:text-emerald-700 transition-colors tabular-nums truncate">{jo.job_order_code}</span>
                             <span className="block text-xs text-slate-500 truncate" title={jo.description}>{jo.description || 'No description'}</span>
-                            {jo.contract_type && <span className="block text-xs text-slate-400 truncate xl:hidden">{jo.contract_type}</span>}
+                            {(jobRangeText(jo) || jo.contract_type) && <span className="block text-xs text-slate-400 truncate xl:hidden">{jobRangeText(jo) || jo.contract_type}</span>}
                           </span>
                         </button>
                       </td>
@@ -869,7 +873,12 @@ export default function JobOrdersPage() {
                         )}
                       </td>
                       <td className="hidden xl:table-cell px-3 py-3">
-                        {jo.contract_type ? <span className="block truncate text-slate-700" title={jo.contract_type}>{jo.contract_type}</span> : <span className="text-slate-400">—</span>}
+                        {jobRangeText(jo) ? (
+                          <>
+                            <span className="block truncate text-slate-700" title={`Estimated contract: ${jobRangeText(jo)}`}>{jobRangeText(jo)}</span>
+                            <span className="block truncate text-xs text-slate-400">{jo.contract_type ? `Set: ${jo.contract_type}` : 'Dates not set yet'}</span>
+                          </>
+                        ) : jo.contract_type ? <span className="block truncate text-slate-700" title={jo.contract_type}>{jo.contract_type}</span> : <span className="text-slate-400">—</span>}
                       </td>
 
                       <td className="px-3 py-3"><StatusBadge status={jo.status} /><FlagBadges jo={jo} /></td>
@@ -1349,7 +1358,8 @@ function JobOrderModal({
                   )}
                   {range ? <>
                     <li>The estimated contract for <span className="font-semibold">{form._service}</span> is <span className="font-semibold">{rangeText}</span>. It’s set from the customer’s service and can’t be changed.</li>
-                    <li>Pick the end date inside the estimate{endLo ? <> ({fmtDay(endLo, { month: 'short', day: 'numeric' })}{endHi ? <> – {fmtDay(endHi)}</> : ' onwards'})</> : ''}. The contract follows the dates.</li>
+                    <li>Pick only the start date. The end date is set to the <span className="font-semibold">longest</span> estimate ({range.maxName}) and can’t be changed.</li>
+                    <li>The job can finish as early as the <span className="font-semibold">shortest</span> estimate ({range.minName}){endLo ? <>: {fmtDay(endLo)}</> : ''}.</li>
                   </> : (
                     <li>The end date is set automatically from {selectedContract ? <>the <span className="font-semibold">{selectedContract.name}</span> contract</> : 'the contract type'} and can’t be changed.</li>
                   )}
@@ -1378,7 +1388,6 @@ function JobOrderModal({
                     <span className="text-slate-700 truncate">{rangeText}</span>
                     <Lock size={14} {...ICON} className="text-slate-400 flex-shrink-0" />
                   </div>
-                  {selectedContract && <p className="text-xs text-slate-500 mt-1.5">Contract: <span className="font-medium text-slate-700">{selectedContract.name}</span></p>}
                 </div>
               ) : (
               <div>
@@ -1409,9 +1418,9 @@ function JobOrderModal({
                   onChange={v => {
                     f('start_date', v)
                     if (range) {
-                      const lo = calcEndDate(v, range.minName), hi = openEnded ? '' : calcEndDate(v, range.maxName)
-                      if (form.end_date && (form.end_date < lo || (hi && form.end_date > hi))) { f('end_date', ''); f('contract_type_id', '') }
-                      else if (form.end_date) f('contract_type_id', contractFor(v, form.end_date))
+                      // Estimated job: the end date is the LONGEST contract of the estimate
+                      f('end_date', calcEndDate(v, range.maxName))
+                      f('contract_type_id', String(range.maxId))
                       return
                     }
                     const ct = contracts.find(c => String(c.id) === String(form.contract_type_id))
@@ -1422,16 +1431,7 @@ function JobOrderModal({
               </div>
               <div>
                 <label className={labelCls}>End date</label>
-                {range ? (
-                  <StartDatePicker
-                    value={form.end_date}
-                    disabled={datesLocked || !form.start_date}
-                    placeholder={form.start_date ? 'Pick an end date' : 'Pick the start date first'}
-                    invalid={!!(endBusy || err('end'))}
-                    blockReason={endBlock}
-                    openAt={endLo}
-                    onChange={v => { f('end_date', v); f('contract_type_id', contractFor(form.start_date, v)) }} />
-                ) : (
+                {(
                 <div className={`w-full h-10 px-3 flex items-center justify-between gap-2 text-sm rounded-lg border bg-slate-50 cursor-not-allowed ${endBusy || err('end') ? 'border-red-300' : 'border-slate-200'}`}
                   title="Set automatically from the start date and the contract type">
                   <span className={form.end_date ? 'text-slate-700 tabular-nums' : 'text-slate-400'}>
@@ -1439,6 +1439,9 @@ function JobOrderModal({
                   </span>
                   <Lock size={14} {...ICON} className="text-slate-400 flex-shrink-0" />
                 </div>
+                )}
+                {range && endLo && !endBusy && !err('end') && (
+                  <p className="text-xs text-slate-500 mt-1.5">Earliest finish: <span className="font-medium text-slate-700">{fmtDay(endLo, { month: 'short', day: 'numeric', year: 'numeric' })}</span></p>
                 )}
                 {endBusy && <p className="text-xs text-red-600 mt-1.5">Worker is busy on this date.</p>}
                 {!endBusy && fieldError(err('end'))}
