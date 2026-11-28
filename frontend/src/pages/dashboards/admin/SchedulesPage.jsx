@@ -771,7 +771,8 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
     : type === 'ocular' && !w.matches ? 'different specialization'
     : type === 'ocular' && !w.license_ok ? 'no valid license'
     : w.is_assigned ? 'assigned to this job' : ''
-  const sortedWorkers = [...opts.workers].sort((a, b) =>
+  // Only workers with the job's service / specialization (keep the one already chosen when editing)
+  const sortedWorkers = opts.workers.filter(w => w.matches || String(w.id) === String(worker)).sort((a, b) =>
     (b.is_assigned - a.is_assigned) || (usable(b) - usable(a)) || (b.matches - a.matches) || a.full_name.localeCompare(b.full_name))
   const chosen = opts.workers.find(w => String(w.id) === String(worker))
 
@@ -946,12 +947,12 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
             <label className={labelCls}>Who goes</label>
             <div className="relative">
               <select className={`${selectCls} ${err('worker') ? errCls : ''}`} value={worker} onChange={e => setWorker(e.target.value)} disabled={opts.loading && !opts.workers.length}>
-                <option value="">{opts.loading && !opts.workers.length ? 'Loading workers…' : 'Select a worker'}</option>
+                <option value="">{opts.loading && !opts.workers.length ? 'Loading workers…' : sortedWorkers.length ? 'Select a worker' : `No ${opts.service || ''} workers yet`}</option>
                 {sortedWorkers.map(w => {
                   const note = workerNote(w)
                   return (
                     <option key={w.id} value={w.id} disabled={!usable(w) && String(w.id) !== String(worker)}>
-                      {w.full_name}{w.specialization ? ` — ${w.specialization}` : ''}{note ? ` (${note})` : ''}
+                      {w.full_name}{note ? ` (${note})` : ''}
                     </option>
                   )
                 })}
@@ -961,9 +962,8 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
             {fieldError('worker')}
             {!err('worker') && (
               <p className="text-xs text-slate-500 mt-1.5">
-                {type === 'ocular'
-                  ? <>Only Active workers who specialise in <span className="font-medium text-slate-700">{opts.service || 'this service'}</span> and have a valid license can go.</>
-                  : 'Workers who already have a visit at this time are greyed out.'}
+                Showing <span className="font-medium text-slate-700">{opts.service || 'this service'}</span> workers only.
+                {type === 'ocular' ? ' They need a valid license to go.' : ' Busy workers are greyed out.'}
               </p>
             )}
           </div>
