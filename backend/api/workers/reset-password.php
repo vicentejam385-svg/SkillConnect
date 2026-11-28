@@ -52,9 +52,9 @@ try {
     $pdo->prepare("UPDATE users SET password = ? WHERE id = ? AND type = 'worker'")
         ->execute([password_hash($password, PASSWORD_BCRYPT), $workerId]);
 
-    // Let the worker know by email (the new password is not included)
+    // Let the worker know by email (includes the new password)
     $wName     = trim(($w['first_name'] ?? '') . ' ' . ($w['last_name'] ?? ''));
-    $emailSent = passwordResetNotice($w['email'] ?? '', $wName, 'worker');
+    $emailSent = passwordResetNotice($w['email'] ?? '', $wName, 'worker', $password);
 
     auditLog(array_merge(auditActor($auth), [
         'action'         => 'PASSWORD_RESET',

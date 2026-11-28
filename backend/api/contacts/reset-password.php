@@ -52,9 +52,9 @@ try {
     $pdo->prepare("UPDATE users SET password = ? WHERE id = ? AND type = 'client'")
         ->execute([password_hash($password, PASSWORD_BCRYPT), $contactId]);
 
-    // Let the client know by email (the new password is not included)
+    // Let the client know by email (includes the new password)
     $cName     = trim($client['first_name'] . ' ' . $client['last_name']);
-    $emailSent = passwordResetNotice($client['email'] ?? '', $cName, 'client');
+    $emailSent = passwordResetNotice($client['email'] ?? '', $cName, 'client', $password);
 
     auditLog(array_merge(auditActor($auth), [
         'action'         => 'PASSWORD_RESET',

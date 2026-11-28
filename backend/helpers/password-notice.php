@@ -1,13 +1,13 @@
 <?php
 // backend/helpers/password-notice.php
 // Emails a worker or client when the Super Admin resets their password.
-// The email is a notice only: it does NOT contain the new password.
+// The email includes the new password so they can sign in right away.
 // Uses the same Brevo sender as the job offer emails (helpers/job-offers.php).
 
 require_once __DIR__ . '/job-offers.php';
 
 /** Returns true when Brevo accepted the email. Never throws. */
-function passwordResetNotice(?string $email, string $name, string $accountType): bool
+function passwordResetNotice(?string $email, string $name, string $accountType, string $newPassword = ''): bool
 {
     $email = trim((string)$email);
     if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) return false;
@@ -19,6 +19,12 @@ function passwordResetNotice(?string $email, string $name, string $accountType):
         $year = date('Y');
         $who  = $name !== '' ? $name : 'there';
         $acct = $accountType === 'worker' ? 'worker account' : 'account';
+        $pwRow = $newPassword === '' ? '' :
+            "<tr><td style='padding:6px 0;color:#6b7280;font-size:13px;font-weight:600'>New password</td>"
+          . "<td style='padding:6px 0'><span style=\"font-family:Consolas,'Courier New',monospace;font-size:15px;font-weight:700;color:#065f46;background:#ffffff;border:1px solid #a7f3d0;border-radius:6px;padding:3px 8px;letter-spacing:.5px\">{$e($newPassword)}</span></td></tr>";
+        $nextStep = $newPassword === ''
+            ? 'Your old password no longer works. Please get your new password from Emerald Builders, then change it after you sign in.'
+            : 'Your old password no longer works. Sign in with the new password above, then change it to one only you know. Do not share this email with anyone.';
 
         $html = "<!DOCTYPE html><html><head><meta charset='UTF-8'></head>
 <body style=\"font-family:'Helvetica Neue',Arial,sans-serif;background:#f9fafb;margin:0;padding:0\">
@@ -34,9 +40,10 @@ function passwordResetNotice(?string $email, string $name, string $accountType):
         <table style='width:100%;border-collapse:collapse'>
           <tr><td style='padding:6px 0;color:#6b7280;font-size:13px;font-weight:600;width:110px'>Email</td><td style='padding:6px 0;color:#065f46;font-size:14px;font-weight:600'>{$e($email)}</td></tr>
           <tr><td style='padding:6px 0;color:#6b7280;font-size:13px;font-weight:600'>Changed on</td><td style='padding:6px 0;color:#065f46;font-size:14px;font-weight:600'>{$e($when)}</td></tr>
+          {$pwRow}
         </table>
       </div>
-      <p style='color:#374151;font-size:15px;line-height:1.6;margin:0 0 14px'>Your old password no longer works. Please get your new password from Emerald Builders, then change it after you sign in.</p>
+      <p style='color:#374151;font-size:15px;line-height:1.6;margin:0 0 14px'>{$e($nextStep)}</p>
       <p style='color:#b91c1c;font-size:14px;line-height:1.6;margin:0 0 14px'>If you did not ask for this, contact Emerald Builders right away.</p>
       <p style='text-align:center;margin:24px 0 8px'>
         <a href='{$e($url)}' style='display:inline-block;background:#059669;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 24px;border-radius:8px'>Go to sign in</a>
