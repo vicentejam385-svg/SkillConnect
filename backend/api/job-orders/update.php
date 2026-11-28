@@ -123,6 +123,52 @@ if (!empty($data['start_date']) && (string)$data['start_date'] !== (string)($bef
     }
 }
 
+// ── Estimated contract range of the service: contract and end date must stay inside it ──
+/** "2 Weeks" -> end date from $start, or null for an open-ended contract ("5 Years ++") */
+function joContractEnd(string $start, string $name): ?string
+{
+    if (str_contains($name, '++')) return null;
+    if (!preg_match('/^\s*(\d+)\s*(day|week|month|year)s?\s*$/i', $name, $m)) return null;
+    $d = new DateTime($start);
+    $d->modify('+' . (int)$m[1] . ' ' . strtolower($m[2]) . ((int)$m[1] === 1 ? '' : 's'));
+    return $d->format('Y-m-d');
+}
+$rangeStmt = $pdo->prepare(
+    "SELECT sp.name, sp.min_contract_type_id AS min_id, sp.max_contract_type_id AS max_id,
+            cmin.name AS min_name, cmax.name AS max_name
+     FROM job_orders jo
+     LEFT JOIN inquiries i ON i.id = jo.inquiry_id
+     JOIN specializations sp ON sp.name = COALESCE(NULLIF(i.reason, ''), jo.description)
+     LEFT JOIN contract_types cmin ON cmin.id = sp.min_contract_type_id
+     LEFT JOIN contract_types cmax ON cmax.id = sp.max_contract_type_id
+     WHERE jo.id = ? LIMIT 1"
+);
+$rangeStmt->execute([$id]);
+$range = $rangeStmt->fetch(PDO::FETCH_ASSOC);
+$newCt    = array_key_exists('contract_type_id', $data) ? (int)$data['contract_type_id'] : (int)($before['contract_type_id'] ?? 0);
+$newStart = (string)($data['start_date'] ?? $before['start_date'] ?? '');
+$newEnd   = (string)($data['end_date']   ?? $before['end_date']   ?? '');
+$termsTouched = (array_key_exists('contract_type_id', $data) && (int)$data['contract_type_id'] !== (int)($before['contract_type_id'] ?? 0))
+    || (string)($data['start_date'] ?? $before['start_date']) !== (string)$before['start_date']
+    || (string)($data['end_date']   ?? $before['end_date'])   !== (string)$before['end_date'];
+if ($range && $range['min_id'] && $range['max_id'] && $termsTouched) {
+    $est = $range['min_name'] . ' – ' . $range['max_name'];
+    if ($newCt && ($newCt < (int)$range['min_id'] || $newCt > (int)$range['max_id'])) {
+        http_response_code(422);
+        echo json_encode(['success' => false, 'error' => 'The contract for ' . $range['name'] . ' must be within the estimate (' . $est . ').']);
+        exit;
+    }
+    if ($newStart && $newEnd) {
+        $lo = joContractEnd(substr($newStart, 0, 10), (string)$range['min_name']);
+        $hi = joContractEnd(substr($newStart, 0, 10), (string)$range['max_name']);
+        if (($lo && substr($newEnd, 0, 10) < $lo) || ($hi && substr($newEnd, 0, 10) > $hi)) {
+            http_response_code(422);
+            echo json_encode(['success' => false, 'error' => 'The end date must be within the estimated contract (' . $est . ').']);
+            exit;
+        }
+    }
+}
+
 // ── Worker assignment rules ───────────────────────────────────────────────────
 $oldWorker = $before['worker_user_id'] ? (int)$before['worker_user_id'] : null;
 $newWorker = $oldWorker;

@@ -140,9 +140,13 @@ try {
 
     // Suggested contract for every service (used by the New job order form)
     $serviceDefaults = $isAdmin ? $pdo->query(
-        "SELECT sp.name AS service, sp.default_contract_type_id, ct.name AS default_contract_type
+        "SELECT sp.name AS service, sp.default_contract_type_id, ct.name AS default_contract_type,
+                sp.min_contract_type_id, cmin.name AS min_contract_type,
+                sp.max_contract_type_id, cmax.name AS max_contract_type
          FROM specializations sp
-         LEFT JOIN contract_types ct ON ct.id = sp.default_contract_type_id
+         LEFT JOIN contract_types ct   ON ct.id   = sp.default_contract_type_id
+         LEFT JOIN contract_types cmin ON cmin.id = sp.min_contract_type_id
+         LEFT JOIN contract_types cmax ON cmax.id = sp.max_contract_type_id
          ORDER BY sp.name"
     )->fetchAll(PDO::FETCH_ASSOC) : [];
 

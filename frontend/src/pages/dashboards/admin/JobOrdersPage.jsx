@@ -537,8 +537,14 @@ export default function JobOrdersPage() {
   const clearFilters = () => { setSearch(''); setFilterStatus(''); setFilterContract('') }
 
   // ── Suggested contract per service (set in specializations.default_contract_type_id)
+  // Estimated contract range of a service: { min, max } contract rows, or null
+  const contractRange = (service) => {
+    const row = service && serviceDefaults.find(s => String(s.service).toLowerCase() === String(service).toLowerCase())
+    if (!row?.min_contract_type_id || !row?.max_contract_type_id) return null
+    return { minId: Number(row.min_contract_type_id), maxId: Number(row.max_contract_type_id), minName: row.min_contract_type, maxName: row.max_contract_type }
+  }
   const suggestedContractId = (service) => {
-    if (!service) return ''
+    if (!service || contractRange(service)) return ''   // services with an estimate: the end date decides the contract
     const row = serviceDefaults.find(s => String(s.service).toLowerCase() === String(service).toLowerCase())
     return row?.default_contract_type_id ? String(row.default_contract_type_id) : ''
   }
@@ -609,7 +615,7 @@ export default function JobOrdersPage() {
     const linkedInquiry = inquiries.find(inq => String(inq.id) === String(jo.inquiry_id))
     // No contract yet -> pre-select the suggested contract for this service
     const service   = jo.service || linkedInquiry?.reason || jo.description || ''
-    const suggested = contract?.id ? '' : (jo.default_contract_type_id ? String(jo.default_contract_type_id) : suggestedContractId(service))
+    const suggested = contract?.id || contractRange(service) ? '' : (jo.default_contract_type_id ? String(jo.default_contract_type_id) : suggestedContractId(service))
     const fresh = {
       worker_contact_id: worker?.id    || '',
       client_contact_id: client?.id    || '',
@@ -889,7 +895,7 @@ export default function JobOrdersPage() {
       {showForm && (
         <JobOrderModal
           {...{ form, f, editTarget, saving, contacts, clients, contracts, inquiries, today, closeForm, handleSave, handleClientChange, calcEndDate,
-                isWorkerAvailable, getWorkerBusyRanges, getWorkerNextAvailable, showToast, hasDraft, onDiscardDraft: discardDraft, confirmJob, savedForm: saved.current,
+                isWorkerAvailable, getWorkerBusyRanges, getWorkerNextAvailable, showToast, hasDraft, onDiscardDraft: discardDraft, confirmJob, savedForm: saved.current, contractRange,
                 onPlanVisit: jo => { closeForm(); navigate('/admin/scheduling', { state: { planVisitFor: jo.id } }) } }}
         />
       )}
@@ -914,7 +920,7 @@ const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')
 const isOneDayContract = name => /^\s*1\s*day\s*$/i.test(String(name || ''))
 
 /* Calendar for the start date: Saturdays, Sundays, holidays, past days and the worker's busy days are greyed out */
-function StartDatePicker({ value, onChange, blockReason, disabled, invalid, placeholder = 'Pick a start date' }) {
+function StartDatePicker({ value, onChange, blockReason, disabled, invalid, placeholder = 'Pick a start date', openAt }) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState(null)
   const base = value ? new Date(value + 'T00:00:00') : new Date()
@@ -923,6 +929,9 @@ function StartDatePicker({ value, onChange, blockReason, disabled, invalid, plac
 
   useEffect(() => {
     if (!open) return
+    // open on the chosen date, or on the first date that can be picked
+    const at = value || openAt
+    if (at) { const d = new Date(at + 'T00:00:00'); setMonth(new Date(d.getFullYear(), d.getMonth(), 1)) }
     const r = btnRef.current.getBoundingClientRect()
     const W = 296, H = 352
     const below = window.innerHeight - r.bottom > H + 8
@@ -978,7 +987,7 @@ function StartDatePicker({ value, onChange, blockReason, disabled, invalid, plac
                       : 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-700'}
                     ${s === todayStr && !sel ? 'ring-1 ring-inset ring-emerald-300' : ''}`}>
                   {d.getDate()}
-                  {why && why !== 'Weekend' && why !== 'Past date' && <span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-red-300" />}
+                  {why && (why.startsWith('Holiday') || why.startsWith('Worker')) && <span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-red-300" />}
                 </button>
               )
             })}
@@ -1025,7 +1034,7 @@ function InfoTip({ children, tone = 'slate', label = 'More info' }) {
 function JobOrderModal({
   form, f, editTarget, saving, contacts, clients, contracts, inquiries, today, closeForm, handleSave, handleClientChange,
   calcEndDate, isWorkerAvailable, getWorkerBusyRanges, getWorkerNextAvailable,
-  showToast, hasDraft, onDiscardDraft, confirmJob, onPlanVisit, savedForm,
+  showToast, hasDraft, onDiscardDraft, confirmJob, onPlanVisit, savedForm, contractRange,
 }) {
   useEffect(() => {
     const onKey = e => e.key === 'Escape' && closeForm()
@@ -1095,6 +1104,26 @@ function JobOrderModal({
   const savedId = savedStatus?.id ?? 16
   const statusOptions = JO_STATUSES.filter(s => s.id === savedId || (savedStatus?.next || []).includes(s.id))
   const selectedContract = contracts.find(c => String(c.id) === String(form.contract_type_id))
+  // Estimated contract of the customer's service (locked). The admin picks the end date inside it.
+  const range = contractRange(form._service)
+  const rangeText = range ? `${range.minName} – ${range.maxName}` : ''
+  const openEnded = range && /\+\+/.test(range.maxName)
+  const endLo = range && form.start_date ? calcEndDate(form.start_date, range.minName) : ''
+  const endHi = range && form.start_date && !openEnded ? calcEndDate(form.start_date, range.maxName) : ''
+  const endBlock = s => {
+    if (!form.start_date) return 'Pick the start date first'
+    if (s < endLo) return `Shorter than the estimate (${rangeText})`
+    if (endHi && s > endHi) return `Longer than the estimate (${rangeText})`
+    if (busyDates.has(s)) return 'Worker is busy'
+    return null
+  }
+  // The contract follows the dates: the shortest contract in the estimate that covers them
+  const contractFor = (start, end) => {
+    if (!range || !start || !end) return ''
+    const inRange = contracts.filter(c => Number(c.id) >= range.minId && Number(c.id) <= range.maxId).sort((a, b) => Number(a.id) - Number(b.id))
+    const hit = inRange.find(c => /\+\+/.test(c.name) || calcEndDate(start, c.name) >= end) || inRange[inRange.length - 1]
+    return hit ? String(hit.id) : ''
+  }
 
   // Requirements: a worker, contract and dates are needed before the status can move forward
   const locked = !form.worker_contact_id
@@ -1130,12 +1159,13 @@ function JobOrderModal({
   if (!editTarget && !form.client_contact_id) missing.client = 'Select a client.'
   if ((!editTarget || (statusChanged && !NO_WORKER_OK.includes(statusNum))) && !form.worker_contact_id) missing.worker = 'Assign a worker.'
   if (needTerms) {
-    if (!form.contract_type_id)  missing.contract = 'Choose a contract type.'
+    if (!form.contract_type_id && !range) missing.contract = 'Choose a contract type.'
     if (!form.start_date)        missing.start    = 'Pick a start date.'
     else if (form.start_date !== editTarget?.start_date && ['Weekend'].includes(startBlock(form.start_date)) ) missing.start = 'The start date can’t be a Saturday or Sunday.'
     else if (form.start_date !== editTarget?.start_date && String(startBlock(form.start_date) || '').startsWith('Holiday')) missing.start = `The start date can’t be a holiday (${holidays[form.start_date]}).`
     if (!form.end_date)          missing.end      = 'Pick an end date.'
     else if (form.start_date && form.end_date <= form.start_date) missing.end = 'End date must be after the start date.'
+    else if (range && form.end_date !== savedForm?.end_date && endBlock(form.end_date)) missing.end = `Pick an end date within the estimate (${rangeText}).`
   }
   const err = key => (tried ? missing[key] : null)
   const errCls = '!border-red-300 bg-red-50'
@@ -1317,7 +1347,12 @@ function JobOrderModal({
                   {form._contract_suggested && selectedContract && (
                     <li>Suggested contract for {form._service || 'this service'}: <span className="font-semibold">{selectedContract.name}</span>. You can change it.</li>
                   )}
-                  <li>The end date is set automatically from {selectedContract ? <>the <span className="font-semibold">{selectedContract.name}</span> contract</> : 'the contract type'} and can’t be changed.</li>
+                  {range ? <>
+                    <li>The estimated contract for <span className="font-semibold">{form._service}</span> is <span className="font-semibold">{rangeText}</span>. It’s set from the customer’s service and can’t be changed.</li>
+                    <li>Pick the end date inside the estimate{endLo ? <> ({fmtDay(endLo, { month: 'short', day: 'numeric' })}{endHi ? <> – {fmtDay(endHi)}</> : ' onwards'})</> : ''}. The contract follows the dates.</li>
+                  </> : (
+                    <li>The end date is set automatically from {selectedContract ? <>the <span className="font-semibold">{selectedContract.name}</span> contract</> : 'the contract type'} and can’t be changed.</li>
+                  )}
                   <li>The start date can’t be a Saturday, Sunday or holiday. Those days are greyed out.</li>
                   {selectedContract && isOneDayContract(selectedContract.name)
                     ? <li>1-day contracts have no site visits. Site visits start from 2-day contracts.</li>
@@ -1335,6 +1370,17 @@ function JobOrderModal({
               </p>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {range ? (
+                <div>
+                  <label className={labelCls}>Estimated contract</label>
+                  <div className="w-full h-10 px-3 flex items-center justify-between gap-2 text-sm rounded-lg border border-slate-200 bg-slate-50 cursor-not-allowed"
+                    title={`Set automatically from the service (${form._service})`}>
+                    <span className="text-slate-700 truncate">{rangeText}</span>
+                    <Lock size={14} {...ICON} className="text-slate-400 flex-shrink-0" />
+                  </div>
+                  {selectedContract && <p className="text-xs text-slate-500 mt-1.5">Contract: <span className="font-medium text-slate-700">{selectedContract.name}</span></p>}
+                </div>
+              ) : (
               <div>
                 <label className={labelCls}>Contract type</label>
                 <div className="relative">
@@ -1352,6 +1398,7 @@ function JobOrderModal({
                 </div>
                 {fieldError(err('contract'))}
               </div>
+              )}
               <div>
                 <label className={labelCls}>Start date</label>
                 <StartDatePicker
@@ -1361,6 +1408,12 @@ function JobOrderModal({
                   blockReason={startBlock}
                   onChange={v => {
                     f('start_date', v)
+                    if (range) {
+                      const lo = calcEndDate(v, range.minName), hi = openEnded ? '' : calcEndDate(v, range.maxName)
+                      if (form.end_date && (form.end_date < lo || (hi && form.end_date > hi))) { f('end_date', ''); f('contract_type_id', '') }
+                      else if (form.end_date) f('contract_type_id', contractFor(v, form.end_date))
+                      return
+                    }
                     const ct = contracts.find(c => String(c.id) === String(form.contract_type_id))
                     if (ct) { const end = calcEndDate(v, ct.name); if (end) f('end_date', end) }
                   }} />
@@ -1369,6 +1422,16 @@ function JobOrderModal({
               </div>
               <div>
                 <label className={labelCls}>End date</label>
+                {range ? (
+                  <StartDatePicker
+                    value={form.end_date}
+                    disabled={datesLocked || !form.start_date}
+                    placeholder={form.start_date ? 'Pick an end date' : 'Pick the start date first'}
+                    invalid={!!(endBusy || err('end'))}
+                    blockReason={endBlock}
+                    openAt={endLo}
+                    onChange={v => { f('end_date', v); f('contract_type_id', contractFor(form.start_date, v)) }} />
+                ) : (
                 <div className={`w-full h-10 px-3 flex items-center justify-between gap-2 text-sm rounded-lg border bg-slate-50 cursor-not-allowed ${endBusy || err('end') ? 'border-red-300' : 'border-slate-200'}`}
                   title="Set automatically from the start date and the contract type">
                   <span className={form.end_date ? 'text-slate-700 tabular-nums' : 'text-slate-400'}>
@@ -1376,6 +1439,7 @@ function JobOrderModal({
                   </span>
                   <Lock size={14} {...ICON} className="text-slate-400 flex-shrink-0" />
                 </div>
+                )}
                 {endBusy && <p className="text-xs text-red-600 mt-1.5">Worker is busy on this date.</p>}
                 {!endBusy && fieldError(err('end'))}
               </div>
