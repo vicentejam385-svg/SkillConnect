@@ -397,8 +397,8 @@ function NotificationBell() {
 
       {open && pos && createPortal(
         <div ref={panelRef} role="dialog" aria-label="Notifications" style={{ top: pos.top, right: pos.right }}
-          className="sc-menu fixed z-[900] w-[min(380px,calc(100vw-16px))] bg-white border border-slate-200 rounded-xl shadow-xl ring-1 ring-slate-900/5 overflow-hidden">
-          <div className="flex items-center justify-between px-4 pt-4 pb-2">
+          className="sc-menu fixed z-[900] w-[min(340px,calc(100vw-16px))] bg-white border border-slate-200 rounded-xl shadow-xl ring-1 ring-slate-900/5 overflow-hidden">
+          <div className="flex items-center justify-between px-4 pt-3 pb-1.5">
             <p className="text-sm font-semibold text-slate-900">Notifications</p>
             <button onClick={() => markRead(unread.map(n => n.key))} disabled={!unread.length}
               className="text-xs font-medium text-emerald-700 hover:text-emerald-800 disabled:text-slate-300 disabled:cursor-default">Mark all as read</button>
@@ -412,7 +412,7 @@ function NotificationBell() {
               </button>
             ))}
           </div>
-          <ul className="max-h-[420px] overflow-y-auto divide-y divide-slate-100">
+          <ul className="max-h-[min(300px,calc(100vh-180px))] overflow-y-auto overscroll-contain divide-y divide-slate-100">
             {!loaded ? (
               <li className="px-4 py-10 text-center text-sm text-slate-400">Loading…</li>
             ) : shown.length === 0 ? (
@@ -424,16 +424,16 @@ function NotificationBell() {
               const t = NOTIF_TYPES[n.type] || NOTIF_TYPES.inquiry_new
               return (
                 <li key={n.key}>
-                  <button onClick={() => openItem(n)} className={`w-full text-left px-4 py-3 flex items-start gap-3 transition-colors hover:bg-slate-50 ${n.read ? '' : 'bg-emerald-50/40'}`}>
-                    <span className={`w-9 h-9 rounded-full ring-1 flex items-center justify-center flex-shrink-0 ${t.cls}`}><t.icon size={16} {...ICON} /></span>
+                  <button onClick={() => openItem(n)} className={`w-full text-left px-4 py-2.5 flex items-start gap-2.5 transition-colors hover:bg-slate-50 ${n.read ? '' : 'bg-emerald-50/40'}`}>
+                    <span className={`w-7 h-7 rounded-full ring-1 flex items-center justify-center flex-shrink-0 ${t.cls}`}><t.icon size={14} {...ICON} /></span>
                     <span className="flex-1 min-w-0">
-                      <span className="block text-sm text-slate-600 leading-snug">
+                      <span className="block text-[13px] text-slate-600 leading-snug">
                         {n.who && <span className="font-semibold text-slate-900">{n.who} </span>}
                         {n.text} <span className="font-semibold text-slate-900">{n.subject}</span>
                       </span>
-                      <span className="block text-xs text-slate-400 mt-0.5">{agoShort(parsePH(n.at))}{n.code && n.code !== n.subject ? ` · ${n.code}` : ''}</span>
+                      <span className="block text-[11px] text-slate-400 mt-0.5">{agoShort(parsePH(n.at))}{n.code && n.code !== n.subject ? ` · ${n.code}` : ''}</span>
                     </span>
-                    {!n.read && <span className="w-2 h-2 rounded-full bg-emerald-500 mt-2 flex-shrink-0" aria-label="Unread" />}
+                    {!n.read && <span className="w-2 h-2 rounded-full bg-emerald-500 mt-1.5 flex-shrink-0" aria-label="Unread" />}
                   </button>
                 </li>
               )
