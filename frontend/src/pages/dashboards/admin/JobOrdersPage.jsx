@@ -588,8 +588,11 @@ export default function JobOrdersPage() {
     return fn ? fn().toISOString().slice(0, 10) : ''
   }
 
-  const openWith = (key, fresh) => {
+  // What is saved in the database right now (used to tell if anything was changed)
+  const saved = useRef(null)
+  const openWith = (key, fresh, savedValues = fresh) => {
     initial.current = fresh
+    saved.current = savedValues
     const draft = drafts.current[key]
     setForm(draft || fresh)
     setHasDraft(!!draft)
@@ -625,7 +628,7 @@ export default function JobOrdersPage() {
       _inquiry_reason:   linkedInquiry?.reason || '',
       _inquiry_description: linkedInquiry?.reason === 'Other' ? (linkedInquiry?.description || '') : '',
     }
-    openWith(jo.id, fresh)
+    openWith(jo.id, fresh, { ...fresh, contract_type_id: contract?.id || '' })
   }
 
   const closeForm = useCallback(() => {
@@ -886,7 +889,7 @@ export default function JobOrdersPage() {
       {showForm && (
         <JobOrderModal
           {...{ form, f, editTarget, saving, contacts, clients, contracts, inquiries, today, closeForm, handleSave, handleClientChange, calcEndDate,
-                isWorkerAvailable, getWorkerBusyRanges, getWorkerNextAvailable, showToast, hasDraft, onDiscardDraft: discardDraft, confirmJob,
+                isWorkerAvailable, getWorkerBusyRanges, getWorkerNextAvailable, showToast, hasDraft, onDiscardDraft: discardDraft, confirmJob, savedForm: saved.current,
                 onPlanVisit: jo => { closeForm(); navigate('/admin/scheduling', { state: { planVisitFor: jo.id } }) } }}
         />
       )}
@@ -1022,7 +1025,7 @@ function InfoTip({ children, tone = 'slate', label = 'More info' }) {
 function JobOrderModal({
   form, f, editTarget, saving, contacts, clients, contracts, inquiries, today, closeForm, handleSave, handleClientChange,
   calcEndDate, isWorkerAvailable, getWorkerBusyRanges, getWorkerNextAvailable,
-  showToast, hasDraft, onDiscardDraft, confirmJob, onPlanVisit,
+  showToast, hasDraft, onDiscardDraft, confirmJob, onPlanVisit, savedForm,
 }) {
   useEffect(() => {
     const onKey = e => e.key === 'Escape' && closeForm()
@@ -1143,7 +1146,12 @@ function JobOrderModal({
     if (locked && Number(form.status_id) !== savedId && !NO_WORKER_OK.includes(Number(form.status_id))) f('status_id', savedId)
   }, [locked]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Nothing changed since the last save? Then there is nothing to save (no duplicate saves / logs)
+  const changed = !editTarget || !savedForm || willSend ||
+    Object.keys(form).some(k => !k.startsWith('_') && String(form[k] ?? '') !== String(savedForm[k] ?? ''))
+
   const trySave = () => {
+    if (!changed) { showToast('No changes to save.', 'error'); return }
     setTried(true)
     const labels = { client: 'client', worker: 'worker', contract: 'contract type', start: 'start date', end: 'end date' }
     const keys = Object.keys(missing)
@@ -1442,7 +1450,8 @@ function JobOrderModal({
                 : <span className="hidden sm:block" />}
           <div className="flex gap-2 w-full sm:w-auto">
             <button onClick={closeForm} disabled={saving} className={`${btnSecondary} flex-1 sm:flex-none`}>Cancel</button>
-            <button onClick={trySave} disabled={saving} className={`${btnPrimary} flex-1 sm:flex-none`}>
+            <button onClick={trySave} disabled={saving || !changed} title={!changed ? 'Change something first' : undefined}
+              className={`${btnPrimary} flex-1 sm:flex-none disabled:opacity-50 disabled:cursor-not-allowed`}>
               {saving ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} {...ICON} />}
               {saving ? 'Saving…' : willSend ? 'Save and send to workers' : editTarget ? 'Save changes' : 'Create job order'}
             </button>
