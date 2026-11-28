@@ -4,7 +4,6 @@ import {
   Users, HardHat, UserCog, Briefcase, CalendarClock, Inbox, Hash, ChevronDown, Check,
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
-import { validateConfigName } from '../../../utils/validators'
 import { createPortal } from 'react-dom'
 
 const ICON = { strokeWidth: 1.75 }
@@ -114,6 +113,102 @@ const SECTIONS = [
   { key: 'statuses',        label: 'Statuses',        icon: Tags,          title: 'Statuses',        text: 'Stages each record can be in. These are built into the system.' },
 ]
 
+// ── Choices for the Add popup (no typing) ──────────────────────
+const plural = (n, unit) => `${n} ${unit}${n > 1 ? 's' : ''}`
+const CONTRACT_CHOICES = [
+  { group: 'Days',   items: [1, 2, 3, 4, 5, 6].map(n => plural(n, 'Day')) },
+  { group: 'Weeks',  items: [1, 2, 3].map(n => plural(n, 'Week')) },
+  { group: 'Months', items: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(n => plural(n, 'Month')) },
+  { group: 'Years',  items: [1, 2, 3, 4, 5].map(n => plural(n, 'Year')).concat('5 Years ++') },
+]
+const SPECIALIZATION_CHOICES = [
+  { group: 'Building', items: ['New Construction', 'Renovation & Remodeling', 'Repair & Maintenance', 'Demolition', 'Project Management'] },
+  { group: 'Structure', items: ['Masonry', 'Concrete Works', 'Steel Works', 'Welding & Fabrication', 'Roofing', 'Waterproofing'] },
+  { group: 'Utilities', items: ['Electrical Installation', 'Plumbing Services', 'HVAC / Aircon Installation', 'Solar Panel Installation', 'CCTV & Security Systems'] },
+  { group: 'Finishing', items: ['Carpentry', 'Cabinet Making', 'Painting & Finishing', 'Tile Installation', 'Flooring', 'Ceiling & Drywall', 'Glass & Aluminum Works', 'Interior Design'] },
+  { group: 'Outdoor', items: ['Landscaping', 'Fencing & Gates'] },
+]
+
+// Searchable dropdown; options already added are shown but can't be picked
+function ChoicePicker({ groups, value, onChange, taken, placeholder }) {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const [pos, setPos] = useState(null)
+  const btnRef = useRef(null), panelRef = useRef(null), searchRef = useRef(null)
+  const isTaken = n => taken.has(n.toLowerCase())
+
+  const place = () => {
+    const r = btnRef.current?.getBoundingClientRect(); if (!r) return
+    const below = window.innerHeight - r.bottom - 8
+    const h = Math.min(300, Math.max(below, r.top - 8))
+    setPos({ left: r.left, width: r.width, maxH: h, ...(below >= 220 || below >= r.top ? { top: r.bottom + 4 } : { bottom: window.innerHeight - r.top + 4 }) })
+  }
+  useEffect(() => {
+    if (!open) return
+    place(); setTimeout(() => searchRef.current?.focus(), 0)
+    const onDown = e => { if (!panelRef.current?.contains(e.target) && !btnRef.current?.contains(e.target)) setOpen(false) }
+    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); btnRef.current?.focus() } }
+    window.addEventListener('resize', place); window.addEventListener('scroll', place, true)
+    document.addEventListener('mousedown', onDown); document.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true)
+      document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+
+  const term = q.trim().toLowerCase()
+  const shown = groups.map(g => ({ ...g, items: g.items.filter(i => !term || i.toLowerCase().includes(term)) })).filter(g => g.items.length)
+  const left = groups.reduce((n, g) => n + g.items.filter(i => !isTaken(i)).length, 0)
+
+  return (
+    <>
+      <button ref={btnRef} type="button" onClick={() => { setQ(''); setOpen(o => !o) }} aria-haspopup="listbox" aria-expanded={open}
+        className={`w-full h-10 px-3 flex items-center justify-between gap-2 text-sm rounded-lg bg-white shadow-sm border transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500/20 ${open ? 'border-emerald-500 ring-2 ring-emerald-500/20' : 'border-slate-200 hover:border-slate-300'}`}>
+        <span className={value ? 'text-slate-900' : 'text-slate-400'}>{value || placeholder}</span>
+        <ChevronDown size={16} {...ICON} className={`text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && pos && createPortal(
+        <div ref={panelRef} style={{ left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }}
+          className="sc-fade fixed z-[1000] flex flex-col bg-white border border-slate-200 rounded-xl shadow-xl ring-1 ring-slate-900/5 overflow-hidden">
+          <div className="p-2 border-b border-slate-100">
+            <div className="relative">
+              <Search size={14} {...ICON} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input ref={searchRef} value={q} onChange={e => setQ(e.target.value)} placeholder="Search…"
+                className="w-full h-8 pl-8 pr-2 text-sm rounded-md bg-slate-50 border border-slate-200 focus:outline-none focus:border-emerald-500 focus:bg-white" />
+            </div>
+          </div>
+          <ul role="listbox" className="flex-1 overflow-y-auto overscroll-contain py-1">
+            {left === 0 && !term && <li className="px-3 py-6 text-center text-sm text-slate-500">Everything in this list is already added.</li>}
+            {shown.length === 0 && <li className="px-3 py-6 text-center text-sm text-slate-500">No match.</li>}
+            {shown.map(g => (
+              <li key={g.group}>
+                <p className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{g.group}</p>
+                <ul>
+                  {g.items.map(i => {
+                    const used = isTaken(i), on = value === i
+                    return (
+                      <li key={i}>
+                        <button type="button" role="option" aria-selected={on} disabled={used}
+                          onClick={() => { onChange(i); setOpen(false); btnRef.current?.focus() }}
+                          className={`w-full px-3 py-1.5 flex items-center justify-between gap-2 text-sm text-left transition-colors ${
+                            used ? 'text-slate-300 cursor-not-allowed' : on ? 'bg-emerald-50 text-emerald-800' : 'text-slate-700 hover:bg-slate-50'}`}>
+                          {i}
+                          {used ? <span className="text-[11px] text-slate-400">Added</span> : on && <Check size={14} {...ICON} className="text-emerald-600" />}
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        </div>,
+        document.body
+      )}
+    </>
+  )
+}
+
 // ── Add modal ──────────────────────────────────────────────────
 function AddModal({ section, existing, saving, onClose, onSave }) {
   const [name, setName] = useState('')
@@ -125,15 +220,10 @@ function AddModal({ section, existing, saving, onClose, onSave }) {
     return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev }
   }, [onClose])
 
-  const [touched, setTouched] = useState(false)
-  const trimmed = name.trim().replace(/\s+/g, ' ')
-  const duplicate = trimmed && existing.some(i => (i.name || '').trim().toLowerCase() === trimmed.toLowerCase())
-  const ruleError = validateConfigName(trimmed, section.key === 'org_types' ? 'contract_type' : 'specialization')
-  const error = duplicate ? `“${trimmed}” already exists.` : (touched && ruleError) || ''
-  const submit = () => {
-    setTouched(true)
-    if (!ruleError && !duplicate && !saving) onSave(trimmed)
-  }
+  const isContract = section.key === 'org_types'
+  const groups = isContract ? CONTRACT_CHOICES : SPECIALIZATION_CHOICES
+  const taken = useMemo(() => new Set(existing.map(i => (i.name || '').trim().toLowerCase())), [existing])
+  const submit = () => { if (name && !taken.has(name.toLowerCase()) && !saving) onSave(name) }
 
   return createPortal(
     <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
@@ -150,25 +240,14 @@ function AddModal({ section, existing, saving, onClose, onSave }) {
           <button onClick={onClose} aria-label="Close" className={iconBtn}><X size={18} {...ICON} /></button>
         </div>
         <div className="px-6 py-5">
-          <label className="block text-sm font-medium text-slate-700 mb-1.5">Name<span className="text-red-500 ml-0.5">*</span></label>
-          <input
-            className={`w-full h-10 px-3 text-sm rounded-lg bg-white text-slate-900 placeholder-slate-400 shadow-sm focus:outline-none focus:ring-2 transition-colors ${
-              error ? 'border border-red-300 focus:border-red-500 focus:ring-red-500/20' : 'border border-slate-200 focus:border-emerald-500 focus:ring-emerald-500/20'}`}
-            value={name}
-            onChange={e => setName(e.target.value)}
-            onBlur={() => trimmed && setTouched(true)}
-            maxLength={50}
-            onKeyDown={e => { if (e.key === 'Enter') submit() }}
-            placeholder={section.placeholder}
-            autoFocus
-          />
-          {error
-            ? <p className="text-xs text-red-600 mt-1.5 flex items-center gap-1"><AlertCircle size={12} {...ICON} />{error}</p>
-            : <p className="text-xs text-slate-500 mt-1.5">{section.hint} Press Enter to add.</p>}
+          <label className="block text-sm font-medium text-slate-700 mb-1.5">{isContract ? 'Length' : 'Specialization'}<span className="text-red-500 ml-0.5">*</span></label>
+          <ChoicePicker groups={groups} value={name} onChange={setName} taken={taken}
+            placeholder={isContract ? 'Select a length of time' : 'Select a specialization'} />
+          <p className="text-xs text-slate-500 mt-1.5">Ones already added are greyed out.</p>
         </div>
         <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50/60">
           <button onClick={onClose} className={btnSecondary}>Cancel</button>
-          <button onClick={submit} disabled={!trimmed || duplicate || (touched && !!ruleError) || saving} className={btnPrimary}>
+          <button onClick={submit} disabled={!name || saving} className={btnPrimary}>
             {saving ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} {...ICON} />}
             {saving ? 'Adding…' : `Add ${section.single}`}
           </button>
