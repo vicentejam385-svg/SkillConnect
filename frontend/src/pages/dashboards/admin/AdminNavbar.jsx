@@ -373,7 +373,14 @@ function NotificationBell() {
     setItems(list => list.map(n => keys.includes(n.key) ? { ...n, read: true } : n))
     try { await apiPost('/api/notifications/read.php', { keys }) } catch { /* will show unread again on next check */ }
   }
-  const openItem = n => { markRead([n.key]); setOpen(false); navigate(n.link) }
+  const openItem = n => {
+    markRead([n.key]); setOpen(false)
+    // Open the exact inquiry / job order, not just the page
+    const state = n.target_id
+      ? (n.link === '/admin/inquiries' ? { openInquiryId: n.target_id } : { openJobOrderId: n.target_id })
+      : undefined
+    navigate(n.link, { state })
+  }
 
   return (
     <>

@@ -501,6 +501,16 @@ export default function JobOrdersPage() {
   }, [])
 
   useEffect(() => { load() }, [load])
+
+  // Opened from the notification bell -> open that job order's edit popup
+  const openJobOrderId = location.state?.openJobOrderId
+  useEffect(() => {
+    if (!openJobOrderId || loading) return
+    const jo = jobOrders.find(j => String(j.id) === String(openJobOrderId))
+    if (jo) openEdit(jo)
+    else showToast('That job order could not be found.', 'error')
+    navigate('/admin/job-orders', { replace: true, state: {} })
+  }, [openJobOrderId, location.key, loading, jobOrders]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setPage(1) }, [search, filterStatus, filterContract, perPage])
 
   const workers = contacts.filter(c => c.type === 'worker')

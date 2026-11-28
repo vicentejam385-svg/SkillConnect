@@ -42,7 +42,7 @@ try {
     foreach ($st as $r) $items[] = [
         'key' => 'inq-new:' . $r['id'], 'type' => 'inquiry_new', 'at' => $r['at'],
         'who' => $r['who'], 'text' => 'sent a new inquiry for', 'subject' => $r['reason'] ?: 'Inquiry',
-        'code' => $r['inquiry_code'], 'link' => '/admin/inquiries',
+        'code' => $r['inquiry_code'], 'link' => '/admin/inquiries', 'target_id' => (int)$r['id'],
     ];
 
     // 2. Customer answered the inquiry email
@@ -56,7 +56,7 @@ try {
         'key' => 'inq-ans:' . $r['id'] . ':' . $r['customer_answer'], 'type' => $r['customer_answer'] === 'proceed' ? 'inquiry_proceed' : 'inquiry_cancel',
         'at' => $r['at'], 'who' => $r['who'],
         'text' => $r['customer_answer'] === 'proceed' ? 'wants to proceed with' : 'cancelled',
-        'subject' => $r['inquiry_code'], 'code' => $r['inquiry_code'], 'link' => '/admin/inquiries',
+        'subject' => $r['inquiry_code'], 'code' => $r['inquiry_code'], 'link' => '/admin/inquiries', 'target_id' => (int)$r['id'],
     ];
 
     // 3. Worker accepted a job offer   4. Worker marked a job finished
@@ -72,12 +72,12 @@ try {
         if ($r['assigned_by'] === 'worker' && $r['accepted_at'] && $r['accepted_at'] >= $since) $items[] = [
             'key' => 'jo-acc:' . $r['id'] . ':' . $r['accepted_at'], 'type' => 'job_accepted', 'at' => $r['accepted_at'],
             'who' => $r['worker'] ?: 'A worker', 'text' => 'accepted', 'subject' => $r['job_order_code'],
-            'code' => $r['job_order_code'], 'link' => '/admin/job-orders',
+            'code' => $r['job_order_code'], 'link' => '/admin/job-orders', 'target_id' => (int)$r['id'],
         ];
         if ($r['finished_at'] && $r['finished_at'] >= $since) $items[] = [
             'key' => 'jo-fin:' . $r['id'] . ':' . $r['finished_at'], 'type' => 'job_finished', 'at' => $r['finished_at'],
             'who' => $r['worker'] ?: 'The worker', 'text' => 'marked as finished', 'subject' => $r['job_order_code'],
-            'code' => $r['job_order_code'], 'link' => '/admin/job-orders',
+            'code' => $r['job_order_code'], 'link' => '/admin/job-orders', 'target_id' => (int)$r['id'],
         ];
     }
 
@@ -92,7 +92,7 @@ try {
     foreach ($st as $r) $items[] = [
         'key' => 'jo-exp:' . $r['id'] . ':' . $r['offered_at'], 'type' => 'job_no_taker', 'at' => $r['at'],
         'who' => '', 'text' => 'No worker accepted', 'subject' => $r['job_order_code'],
-        'code' => $r['job_order_code'], 'link' => '/admin/job-orders',
+        'code' => $r['job_order_code'], 'link' => '/admin/job-orders', 'target_id' => (int)$r['id'],
     ];
 
     // Newest first, at most 50

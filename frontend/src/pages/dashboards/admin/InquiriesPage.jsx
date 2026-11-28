@@ -552,6 +552,16 @@ export default function InquiriesPage() {
     navigate('/admin/inquiries', { replace: true, state: {} })
   }, [location.state?.newWalkIn]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Opened from the notification bell -> show that inquiry's details
+  const openInquiryId = location.state?.openInquiryId
+  useEffect(() => {
+    if (!openInquiryId || loading) return
+    const inq = inquiries.find(i => String(i.id) === String(openInquiryId))
+    if (inq) setSelected(inq)
+    else showToast('That inquiry could not be found.', 'error')
+    navigate('/admin/inquiries', { replace: true, state: {} })
+  }, [openInquiryId, location.key, loading, inquiries]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // Services = your specializations (falls back to the built-in list)
   useEffect(() => {
     apiGet('/api/config/specializations.php')
