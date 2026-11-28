@@ -63,7 +63,10 @@ function useEscapeAndLock(onClose) {
 }
 
 // ── Helpers ────────────────────────────────────────────────────
-const parseDT = str => { if (!str) return null; const d = new Date(String(str).replace(' ', 'T')); return isNaN(d) ? null : d }
+// created_at is filled in by the database, which runs in UTC -> read it as UTC so "just now" is right.
+// Times written by PHP (e.g. respond_expires_at) are Philippine time -> read them as +08:00.
+const parseDT = str => { if (!str) return null; const s = String(str).replace(' ', 'T'); const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + 'Z'); return isNaN(d) ? null : d }
+const parsePH = str => { if (!str) return null; const d = new Date(String(str).replace(' ', 'T') + '+08:00'); return isNaN(d) ? null : d }
 const fmtDate = d => d ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '—'
 function timeAgo(d) {
   if (!d) return ''
@@ -398,7 +401,7 @@ const isOpen = inq => inq.status !== 'Won' && inq.status !== 'Lost'
 const cancelledByCustomer = inq => inq.customer_answer === 'cancel'
 /* Online inquiries wait for the customer's answer in the email. Walk-in inquiries are not affected. */
 const needsAnswer = inq => inq.source !== 'walk_in' && !inq.customer_answer
-const linkExpired = inq => !!inq.respond_expires_at && parseDT(inq.respond_expires_at) < new Date()
+const linkExpired = inq => !!inq.respond_expires_at && parsePH(inq.respond_expires_at) < new Date()
 /* Why "Mark as won" is locked (null = allowed) */
 const wonLockReason = inq => cancelledByCustomer(inq) ? 'Cancelled'
   : !needsAnswer(inq) ? null
