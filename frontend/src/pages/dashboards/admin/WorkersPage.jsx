@@ -371,7 +371,6 @@ function WorkerDrawer({ worker, jobs, license, onClose, onOpenScheduling, showTo
   const tabs = [
     { id: 'overview',  label: 'Overview' },
     { id: 'schedules', label: 'Schedules', count: schedLoaded ? schedules.length : null },
-    { id: 'license',   label: 'License' },
   ]
 
   return createPortal(
@@ -433,7 +432,7 @@ function WorkerDrawer({ worker, jobs, license, onClose, onOpenScheduling, showTo
 
               <section>
                 <h4 className="text-sm font-semibold text-slate-900 mb-2">Work</h4>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <div className="rounded-xl border border-slate-200 px-3 py-3">
                     <p className="text-xl font-semibold text-slate-900 tabular-nums">{jobs.length}</p>
                     <p className="text-xs text-slate-500 mt-0.5">Job orders</p>
@@ -441,10 +440,6 @@ function WorkerDrawer({ worker, jobs, license, onClose, onOpenScheduling, showTo
                   <div className="rounded-xl border border-slate-200 px-3 py-3">
                     <p className="text-xl font-semibold text-amber-600 tabular-nums">{running.length}</p>
                     <p className="text-xs text-slate-500 mt-0.5">Running now</p>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 px-3 py-3">
-                    <p className={`text-sm font-semibold mt-1 ${lic.key === 'expired' ? 'text-red-600' : lic.key === 'expiring' ? 'text-amber-600' : lic.key === 'none' ? 'text-slate-400' : 'text-emerald-700'}`}>{lic.label}</p>
-                    <p className="text-xs text-slate-500 mt-1">License</p>
                   </div>
                 </div>
                 {running.length > 0 && (
@@ -725,7 +720,7 @@ export default function WorkersPage() {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-[28px] font-semibold text-slate-900 tracking-tight">Workers</h1>
-          <p className="text-sm text-slate-500 mt-1">Your workforce, their skills, availability and licenses.</p>
+          <p className="text-sm text-slate-500 mt-1">Your workforce, their skills and availability.</p>
         </div>
         <button onClick={() => setShowForm(true)} className={`${btnPrimary} self-start sm:self-auto`}><Plus size={16} {...ICON} /> Add worker</button>
       </div>
@@ -796,7 +791,7 @@ export default function WorkersPage() {
                         <StatusBadge status={w.status} />
                       </div>
                       <p className="text-xs text-slate-600 truncate mt-0.5">{w.specialization || 'No specialization'}</p>
-                      <p className="text-xs text-slate-400 mt-0.5">{w._current ? `On ${w._current.job_order_code}` : 'Available'} · {licenseState(w._license).label}</p>
+                      <p className="text-xs text-slate-400 mt-0.5">{w._current ? `On ${w._current.job_order_code}` : 'Available'}</p>
                     </div>
                     <ChevronRight size={16} {...ICON} className="text-slate-300 flex-shrink-0" />
                   </button>
@@ -812,7 +807,6 @@ export default function WorkersPage() {
                     <SortHeader label="Specialization" sortKey="specialization" sort={sort} onSort={onSort} />
                     <th className="px-5 py-2.5 font-medium">Mobile / email</th>
                     <th className="px-5 py-2.5 font-medium">Availability</th>
-                    <th className="px-5 py-2.5 font-medium">License</th>
                     <SortHeader label="Status"         sortKey="status"         sort={sort} onSort={onSort} />
                     <th className="px-5 py-2.5 font-medium text-right">Actions</th>
                   </tr>
@@ -843,7 +837,6 @@ export default function WorkersPage() {
                           <span className="inline-flex items-center gap-1.5 text-emerald-700"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Available</span>
                         ) : <span className="text-slate-400">—</span>}
                       </td>
-                      <td className="px-5 py-3"><LicenseBadge license={w._license} /></td>
                       <td className="px-5 py-3"><StatusBadge status={w.status} /></td>
                       <td className="px-5 py-3">{rowActions(w)}</td>
                     </tr>

@@ -22,7 +22,7 @@ try {
     $expiredOnly = !empty($_GET['expired_only']);
     $search      = trim($_GET['search'] ?? '');
     $page        = max(1, (int)($_GET['page'] ?? 1));
-    $perPage     = min(100, max(1, (int)($_GET['per_page'] ?? 20)));
+    $perPage     = min(500, max(1, (int)($_GET['per_page'] ?? 20)));   // the Licenses page asks for up to 500
     $offset      = ($page - 1) * $perPage;
 
     $where  = ['1=1'];
@@ -76,5 +76,6 @@ try {
     ]);
 } catch (PDOException $e) {
     http_response_code(500);
-    echo json_encode(['success' => false, 'error' => 'Database error.', 'detail' => $e->getMessage()]);
+    error_log('[SkillConnect] licenses/list: ' . $e->getMessage());
+    echo json_encode(['success' => false, 'error' => 'Database error.']);
 }

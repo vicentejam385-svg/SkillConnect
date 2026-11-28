@@ -23,7 +23,17 @@ async function loadLicenseFile(path) {
   const data = await res.json()
   if (!data.success) throw new Error(data.error || 'Could not load file')
   const bytes = Uint8Array.from(atob(data.base64), c => c.charCodeAt(0))
-  return { url: URL.createObjectURL(new Blob([bytes], { type: data.media_type })), type: data.media_type }
+  return { url: URL.createObjectURL(new Blob([bytes], { type: data.media_type })), type: data.media_type, base64: data.base64 }
+}
+
+// Each license FILE is scanned only once: the result is saved with the file it came from
+const SCANNABLE = ['image/jpeg', 'image/png', 'image/webp']
+function scannedAlready(l) {
+  if (!l?.ai_scan_result) return false
+  let r = null
+  try { r = typeof l.ai_scan_result === 'string' ? JSON.parse(l.ai_scan_result) : l.ai_scan_result } catch { return false }
+  if (!r) return false
+  return r.file_path ? r.file_path === l.file_path : !!r.expiry_date   // older scans didn't save the file name
 }
 
 // ── Local styles ───────────────────────────────────────────────
@@ -262,7 +272,43 @@ function Chip({ children, onRemove }) {
 }
 
 // ── File viewer ────────────────────────────────────────────────
-function FileViewer({ file, onClose }) {
+/* Shown at the top of the viewer: the automatic scan and its result */
+function ScanBar({ scan, onRetry }) {
+  if (!scan) return null
+  const box = 'flex items-center gap-3 px-5 py-3 border-b text-sm'
+  if (scan.state === 'scanning') return (
+    <div className={`${box} border-violet-100 bg-violet-50/60 text-violet-800`}>
+      <Loader2 size={16} className="animate-spin flex-shrink-0" />
+      <span>Scanning the license for the expiry date…</span>
+    </div>
+  )
+  if (scan.state === 'unsupported') return (
+    <div className={`${box} border-slate-100 bg-slate-50 text-slate-600`}>
+      <FileText size={16} {...ICON} className="text-slate-400 flex-shrink-0" />
+      <span>Only photos (JPG, PNG, WEBP) can be scanned. Check the expiry date on this file yourself.</span>
+    </div>
+  )
+  if (scan.state === 'failed') return (
+    <div className={`${box} border-amber-100 bg-amber-50/70 text-amber-800`}>
+      <AlertTriangle size={16} {...ICON} className="flex-shrink-0" />
+      <span className="flex-1 min-w-0">{scan.error || 'The scan couldn’t read an expiry date.'} Nothing was changed.</span>
+      <button onClick={onRetry} className="font-medium text-amber-900 underline underline-offset-2 hover:no-underline whitespace-nowrap">Try again</button>
+    </div>
+  )
+  const st = scan.expiry ? (isExpired(scan.expiry) ? 'expired' : isExpiringSoon(scan.expiry) ? 'expiring' : 'valid') : 'none'
+  return (
+    <div className={`${box} border-slate-100 bg-white`}>
+      <span className="w-8 h-8 rounded-lg bg-violet-50 ring-1 ring-violet-100 text-violet-600 flex items-center justify-center flex-shrink-0"><Sparkles size={15} {...ICON} /></span>
+      <div className="flex-1 min-w-0">
+        <p className="text-slate-900"><span className="text-slate-500">Expiry date:</span> <span className="font-semibold">{fmtDate(scan.expiry)}</span> {scan.expiry && <span className="text-slate-500">· {relExpiry(scan.expiry)}</span>}</p>
+        <p className="text-xs text-slate-500">{scan.fresh ? 'Read from the license just now and saved.' : 'Read from this license file earlier.'}</p>
+      </div>
+      <StateBadge state={st} />
+    </div>
+  )
+}
+
+function FileViewer({ file, onClose, onRetryScan }) {
   useEscapeAndLock(onClose)
   return createPortal(
     <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
@@ -281,6 +327,7 @@ function FileViewer({ file, onClose }) {
             <button onClick={onClose} aria-label="Close" className={iconBtn}><X size={18} {...ICON} /></button>
           </div>
         </div>
+        {!file.loading && <ScanBar scan={file.scan} onRetry={onRetryScan} />}
         <div className="flex-1 overflow-auto bg-slate-100 min-h-[320px] sm:min-h-[440px] flex">
           {file.loading ? (
             <div className="m-auto flex flex-col items-center gap-3 py-20">
@@ -305,46 +352,6 @@ function FileViewer({ file, onClose }) {
   )
 }
 
-// ── Scan result ────────────────────────────────────────────────
-function ScanResultModal({ result, license, onClose }) {
-  useEscapeAndLock(onClose)
-  const found = result.data.is_valid
-  return createPortal(
-    <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
-      <div className="sc-fade absolute inset-0 bg-slate-900/20 backdrop-blur-[1px]" onClick={onClose} />
-      <div role="dialog" aria-modal="true" className="sc-pop relative w-full max-w-md bg-white rounded-2xl shadow-2xl ring-1 ring-slate-900/5 overflow-hidden">
-        <div className="flex items-start justify-between gap-3 px-6 pt-6 pb-5 border-b border-slate-100">
-          <div className="flex items-start gap-4">
-            <span className="w-11 h-11 rounded-xl bg-violet-50 ring-1 ring-violet-100 text-violet-600 flex items-center justify-center flex-shrink-0"><Sparkles size={20} {...ICON} /></span>
-            <div>
-              <h3 className="text-lg font-semibold text-slate-900">AI scan result</h3>
-              <p className="text-sm text-slate-500 mt-0.5">{license ? `${license.document_name} · ${license.worker_name || license.contact_name || ''}` : 'Read from the license document'}</p>
-            </div>
-          </div>
-          <button onClick={onClose} aria-label="Close" className={iconBtn}><X size={18} {...ICON} /></button>
-        </div>
-        <div className="px-6 py-5 space-y-4">
-          <div className={`rounded-xl border p-4 flex items-center gap-4 ${found ? 'border-emerald-200 bg-emerald-50/60' : 'border-amber-200 bg-amber-50/60'}`}>
-            <span className={`w-11 h-11 rounded-lg bg-white border flex items-center justify-center flex-shrink-0 ${found ? 'border-emerald-200 text-emerald-600' : 'border-amber-200 text-amber-600'}`}>
-              {found ? <CalendarClock size={20} {...ICON} /> : <AlertTriangle size={20} {...ICON} />}
-            </span>
-            <div>
-              <p className={`text-xs ${found ? 'text-emerald-700' : 'text-amber-700'}`}>{found ? 'Expiry date found' : 'No expiry date found'}</p>
-              <p className="text-lg font-semibold text-slate-900">{found ? fmtDate(result.data.expiry_date) : 'Check the document manually'}</p>
-              {found && <p className="text-xs text-slate-500">{relExpiry(result.data.expiry_date)}</p>}
-            </div>
-          </div>
-          <p className="text-sm text-slate-600">{found ? 'The license’s expiry date was updated from the scan.' : 'The scan couldn’t read an expiry date from this file, so nothing was changed.'}</p>
-        </div>
-        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex justify-end">
-          <button onClick={onClose} className={btnPrimary}>Done</button>
-        </div>
-      </div>
-    </div>,
-    document.body
-  )
-}
-
 // ── Licenses Page ──────────────────────────────────────────────
 export default function LicensesPage() {
   const [licenses,     setLicenses]     = useState([])
@@ -355,8 +362,7 @@ export default function LicensesPage() {
   const [loading,      setLoading]      = useState(true)
   const [toast,        setToast]        = useState(null)
   const [viewFile,     setViewFile]     = useState(null)
-  const [scanningId,   setScanningId]   = useState(null)
-  const [scanResult,   setScanResult]   = useState(null)
+  const viewingId = useRef(null)   // license shown in the viewer (so a late scan result isn't shown on another one)
   const [page,         setPage]         = useState(1)
   const [perPage,      setPerPage]      = useState(10)
 
@@ -374,34 +380,36 @@ export default function LicensesPage() {
   useEffect(() => { load() }, [load])
   useEffect(() => { setPage(1) }, [search, filterStatus, filterDoc, perPage])
 
+  // View = open the file AND (the first time) read its expiry date automatically
   const openFile = async (l) => {
     const worker = l.worker_name || l.contact_name
+    viewingId.current = l.id
     setViewFile({ loading: true, name: l.document_name, worker })
+    let file
     try {
-      const file = await loadLicenseFile(l.file_path)
-      setViewFile({ ...file, name: l.document_name, worker })
+      file = await loadLicenseFile(l.file_path)
     } catch (err) {
       setViewFile(null)
       showToast('Could not open file: ' + err.message, 'error')
+      return
     }
+    if (viewingId.current !== l.id) return
+    const canScan = SCANNABLE.includes(file.type)
+    const done = scannedAlready(l)
+    setViewFile({ ...file, name: l.document_name, worker, license: l,
+      scan: done ? { state: 'done', expiry: l.expiry_date } : canScan ? { state: 'scanning' } : { state: 'unsupported' } })
+    if (!done && canScan) runScan(l, file.base64, file.type)
   }
 
-  useEffect(() => () => { if (viewFile?.url?.startsWith('blob:')) URL.revokeObjectURL(viewFile.url) }, [viewFile])
-
-  // ── AI scan (unchanged requests)
-  const handleAiScan = async (license) => {
-    setScanningId(license.id)
-    setScanResult(null)
+  const runScan = async (license, base64, mime) => {
+    const setScan = scan => setViewFile(v => (v && viewingId.current === license.id ? { ...v, scan } : v))
+    setScan({ state: 'scanning' })
     try {
-      const proxyResp = await authFetch(`${API}/licenses/fetch-image.php?path=${encodeURIComponent(license.file_path)}`)
-      const proxyData = await proxyResp.json()
-      if (!proxyData.success) throw new Error(proxyData.error || 'Failed to fetch image')
-
       const token = JSON.parse(localStorage.getItem('sc_user'))?.token
       const scanResp = await fetch(`${API}/licenses/scan.php`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ image: proxyData.base64, mime_type: proxyData.media_type || 'image/jpeg' }),
+        body: JSON.stringify({ image: base64, mime_type: mime || 'image/jpeg' }),
       })
       const scanData = await scanResp.json()
       if (!scanData.success) throw new Error(scanData.error || 'Scan failed')
@@ -411,23 +419,18 @@ export default function LicensesPage() {
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({
           id: license.id,
-          ai_scan_result: JSON.stringify({ expiry_date: scanData.expiry_date }),
+          ai_scan_result: JSON.stringify({ expiry_date: scanData.expiry_date, file_path: license.file_path, scanned_at: new Date().toISOString() }),
           expiry_date: scanData.expiry_date || license.expiry_date,
         }),
       })
-
-      setScanResult({
-        licenseId: license.id,
-        data: { expiry_date: scanData.expiry_date || '—', is_valid: !!scanData.expiry_date },
-      })
-      showToast('AI scan complete')
+      setScan({ state: 'done', expiry: scanData.expiry_date, fresh: true })
       load()
     } catch (err) {
-      showToast('AI scan failed: ' + (err.message || 'Unknown error'), 'error')
-    } finally {
-      setScanningId(null)
+      setScan({ state: 'failed', error: /no expiry/i.test(err.message || '') ? 'No expiry date found on this license.' : `The scan didn’t work (${err.message || 'unknown error'}).` })
     }
   }
+
+  useEffect(() => () => { if (viewFile?.url?.startsWith('blob:')) URL.revokeObjectURL(viewFile.url) }, [viewFile?.url])
 
   // ── Derived
   const rows = useMemo(() => licenses.map(l => ({ ...l, _state: stateOf(l), _name: l.worker_name || l.contact_name || '—' })), [licenses])
@@ -464,23 +467,13 @@ export default function LicensesPage() {
   const clearFilters = () => { setSearch(''); setFilterStatus(''); setFilterDoc('') }
   const statusLabel = { valid: 'Valid', expiring: 'Expiring soon', expired: 'Expired', none: 'No expiry' }
 
-  const closeViewer = useCallback(() => setViewFile(null), [])
-  const closeScan = useCallback(() => setScanResult(null), [])
+  const closeViewer = useCallback(() => { viewingId.current = null; setViewFile(null) }, [])
 
   const rowBtn = 'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-40 disabled:pointer-events-none'
 
   const actions = l => (
     <div className="flex items-center justify-end gap-1.5">
-      <button
-        onClick={() => handleAiScan(l)}
-        disabled={!l.file_path || scanningId != null}
-        title={l.file_path ? 'Read the expiry date with AI' : 'No file to scan'}
-        className={`${rowBtn} hover:border-violet-200 hover:bg-violet-50 hover:text-violet-700`}
-      >
-        {scanningId === l.id ? <Loader2 size={15} className="animate-spin text-violet-600" /> : <Sparkles size={15} {...ICON} />}
-        <span className="hidden md:inline">{scanningId === l.id ? 'Scanning…' : 'Scan'}</span>
-      </button>
-      <button onClick={() => openFile(l)} disabled={!l.file_path} title={l.file_path ? 'View file' : 'No file attached'} className={rowBtn}>
+      <button onClick={() => openFile(l)} disabled={!l.file_path} title={l.file_path ? 'View the license (its expiry date is read automatically)' : 'No file attached'} className={rowBtn}>
         <Eye size={15} {...ICON} /><span className="hidden md:inline">View</span>
       </button>
     </div>
@@ -619,8 +612,8 @@ export default function LicensesPage() {
         )}
       </section>
 
-      {scanResult && <ScanResultModal result={scanResult} license={licenses.find(l => l.id === scanResult.licenseId)} onClose={closeScan} />}
-      {viewFile && <FileViewer file={viewFile} onClose={closeViewer} />}
+      {viewFile && <FileViewer file={viewFile} onClose={closeViewer}
+        onRetryScan={() => viewFile.license && runScan(viewFile.license, viewFile.base64, viewFile.type)} />}
     </div>
   )
 }
