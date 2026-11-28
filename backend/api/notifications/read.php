@@ -1,6 +1,7 @@
 <?php
 // backend/api/notifications/read.php
-// ADMIN: mark bell notifications as read.   POST { keys: ["inq-new:42", ...] }
+// Mark bell notifications as read (admin and customer bells).   POST { keys: ["inq-new:42", ...] }
+// Each row is saved for the signed-in user only.
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
 require_once __DIR__ . '/../../config/db.php';
@@ -14,11 +15,6 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 $auth = requireAuth();
-if (!isAdminUser($auth)) {
-    http_response_code(403);
-    echo json_encode(['success' => false, 'error' => 'Only admins can do this.']);
-    exit;
-}
 
 $data = json_decode(file_get_contents('php://input'), true) ?? [];
 $keys = array_values(array_unique(array_filter(array_map(

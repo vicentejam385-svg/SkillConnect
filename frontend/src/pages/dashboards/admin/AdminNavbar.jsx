@@ -6,6 +6,7 @@ import {
   CalendarClock, Settings, Menu, LogOut, ChevronDown, ChevronRight,
   PanelLeftClose, PanelLeftOpen, X, ArrowLeftRight, User,
   Bell, FileText, ThumbsUp, XCircle, CheckCircle2, UserX, Hammer,
+  Camera, CalendarCheck, CalendarClock as CalendarAsk, BadgeCheck as Done,
 } from 'lucide-react'
 import { useAuth } from '../../../context/AuthContext'
 import { apiGet, apiPost } from '../../../utils/api'
@@ -314,6 +315,16 @@ const NOTIF_TYPES = {
   job_accepted:    { icon: HardHat,      cls: 'bg-violet-50 text-violet-600 ring-violet-100' },
   job_finished:    { icon: CheckCircle2, cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
   job_no_taker:    { icon: UserX,        cls: 'bg-amber-50 text-amber-600 ring-amber-100' },
+  // Customer bell
+  c_inquiry_won:   { icon: ThumbsUp,      cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
+  c_inquiry_lost:  { icon: XCircle,       cls: 'bg-slate-50 text-slate-500 ring-slate-200' },
+  c_job_assigned:  { icon: HardHat,       cls: 'bg-violet-50 text-violet-600 ring-violet-100' },
+  c_job_started:   { icon: Hammer,        cls: 'bg-amber-50 text-amber-600 ring-amber-100' },
+  c_job_photo:     { icon: Camera,        cls: 'bg-sky-50 text-sky-600 ring-sky-100' },
+  c_job_finished:  { icon: CheckCircle2,  cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
+  c_job_complete:  { icon: Done,          cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
+  c_visit_answer:  { icon: CalendarAsk,   cls: 'bg-amber-50 text-amber-600 ring-amber-100' },
+  c_visit_set:     { icon: CalendarCheck, cls: 'bg-cyan-50 text-cyan-600 ring-cyan-100' },
 }
 const parsePH = s => (s ? new Date(String(s).replace(' ', 'T') + '+08:00') : null)
 function agoShort(d) {
@@ -325,7 +336,7 @@ function agoShort(d) {
   const days = Math.floor(h / 24); return `${days} day${days === 1 ? '' : 's'} ago`
 }
 
-function NotificationBell() {
+function NotificationBell({ endpoint = '/api/notifications/list.php' } = {}) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState(null)
   const [tab, setTab] = useState('unread')
@@ -336,7 +347,7 @@ function NotificationBell() {
 
   const load = async () => {
     try {
-      const d = await apiGet('/api/notifications/list.php')
+      const d = await apiGet(endpoint)
       if (d?.success) setItems(d.notifications || [])
     } catch { /* bell just stays as it was */ }
     setLoaded(true)
@@ -359,7 +370,12 @@ function NotificationBell() {
   }, [])
   useLayoutEffect(() => {
     if (!open) return
-    const place = () => { const r = btnRef.current?.getBoundingClientRect(); if (r) setPos({ top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right - 8) }) }
+    const place = () => {
+      const r = btnRef.current?.getBoundingClientRect(); if (!r) return
+      const vw = window.innerWidth, w = Math.min(340, vw - 16)   // same as the panel width
+      // keep the whole panel on screen (phones)
+      setPos({ top: r.bottom + 8, right: Math.max(8, Math.min(vw - r.right - 8, vw - w - 8)) })
+    }
     place()
     window.addEventListener('resize', place)
     return () => window.removeEventListener('resize', place)
@@ -377,7 +393,7 @@ function NotificationBell() {
     markRead([n.key]); setOpen(false)
     // Open the exact inquiry / job order, not just the page
     const state = n.target_id
-      ? (n.link === '/admin/inquiries' ? { openInquiryId: n.target_id } : { openJobOrderId: n.target_id })
+      ? (n.link.endsWith('/inquiries') ? { openInquiryId: n.target_id } : { openJobOrderId: n.target_id })
       : undefined
     navigate(n.link, { state })
   }
@@ -455,7 +471,7 @@ function isAdminSession() {
 }
 
 // ── Top Bar ────────────────────────────────────────────────────
-export function TopBar({ onMenuToggle, items = NAV_ITEMS, rootLabel = 'Admin', userMenu = {} }) {
+export function TopBar({ onMenuToggle, items = NAV_ITEMS, rootLabel = 'Admin', userMenu = {}, bellEndpoint = null }) {
   const location = useLocation()
   const current = items.find(i => i.path && isActivePath(location.pathname, i.path)) || items.find(i => i.path)
   const CurrentIcon = current.icon
@@ -482,7 +498,7 @@ export function TopBar({ onMenuToggle, items = NAV_ITEMS, rootLabel = 'Admin', u
       </div>
 
       <div className="flex items-center gap-1.5">
-        {isAdminSession() && <NotificationBell />}
+        {bellEndpoint ? <NotificationBell endpoint={bellEndpoint} /> : isAdminSession() && <NotificationBell />}
         <UserDropdown {...userMenu} />
       </div>
     </header>
