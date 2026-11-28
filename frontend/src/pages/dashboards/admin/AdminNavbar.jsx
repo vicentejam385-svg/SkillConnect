@@ -5,8 +5,10 @@ import {
   LayoutDashboard, Contact, HardHat, BadgeCheck, Inbox, Briefcase,
   CalendarClock, Settings, Menu, LogOut, ChevronDown, ChevronRight,
   PanelLeftClose, PanelLeftOpen, X, ArrowLeftRight, User,
+  Bell, FileText, ThumbsUp, XCircle, CheckCircle2, UserX, Hammer,
 } from 'lucide-react'
 import { useAuth } from '../../../context/AuthContext'
+import { apiGet, apiPost } from '../../../utils/api'
 
 const ICON = { strokeWidth: 1.75 }
 
@@ -304,6 +306,147 @@ function UserDropdown({ roleLabel, profilePath, hideSwitch = false }) {
   )
 }
 
+// ── Notifications bell (admins) ────────────────────────────────
+const NOTIF_TYPES = {
+  inquiry_new:     { icon: FileText,     cls: 'bg-sky-50 text-sky-600 ring-sky-100' },
+  inquiry_proceed: { icon: ThumbsUp,     cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
+  inquiry_cancel:  { icon: XCircle,      cls: 'bg-red-50 text-red-600 ring-red-100' },
+  job_accepted:    { icon: HardHat,      cls: 'bg-violet-50 text-violet-600 ring-violet-100' },
+  job_finished:    { icon: CheckCircle2, cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
+  job_no_taker:    { icon: UserX,        cls: 'bg-amber-50 text-amber-600 ring-amber-100' },
+}
+const parsePH = s => (s ? new Date(String(s).replace(' ', 'T') + '+08:00') : null)
+function agoShort(d) {
+  if (!d) return ''
+  const s = Math.max(0, Math.floor((Date.now() - d) / 1000))
+  if (s < 60) return 'just now'
+  const m = Math.floor(s / 60); if (m < 60) return `${m} min${m === 1 ? '' : 's'} ago`
+  const h = Math.floor(m / 60); if (h < 24) return `${h} hour${h === 1 ? '' : 's'} ago`
+  const days = Math.floor(h / 24); return `${days} day${days === 1 ? '' : 's'} ago`
+}
+
+function NotificationBell() {
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState(null)
+  const [tab, setTab] = useState('unread')
+  const [items, setItems] = useState([])
+  const [loaded, setLoaded] = useState(false)
+  const btnRef = useRef(null), panelRef = useRef(null)
+  const navigate = useNavigate()
+
+  const load = async () => {
+    try {
+      const d = await apiGet('/api/notifications/list.php')
+      if (d?.success) setItems(d.notifications || [])
+    } catch { /* bell just stays as it was */ }
+    setLoaded(true)
+  }
+  // Check now, then every minute (only while the tab is visible)
+  useEffect(() => {
+    load()
+    const t = setInterval(() => { if (!document.hidden) load() }, 60000)
+    const onVis = () => { if (!document.hidden) load() }
+    document.addEventListener('visibilitychange', onVis)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis) }
+  }, [])
+
+  useEffect(() => {
+    const onDown = e => { if (btnRef.current?.contains(e.target) || panelRef.current?.contains(e.target)) return; setOpen(false) }
+    const onKey = e => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
+  }, [])
+  useLayoutEffect(() => {
+    if (!open) return
+    const place = () => { const r = btnRef.current?.getBoundingClientRect(); if (r) setPos({ top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right - 8) }) }
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
+  }, [open])
+
+  const unread = items.filter(n => !n.read)
+  const shown = tab === 'unread' ? unread : items
+
+  const markRead = async keys => {
+    if (!keys.length) return
+    setItems(list => list.map(n => keys.includes(n.key) ? { ...n, read: true } : n))
+    try { await apiPost('/api/notifications/read.php', { keys }) } catch { /* will show unread again on next check */ }
+  }
+  const openItem = n => { markRead([n.key]); setOpen(false); navigate(n.link) }
+
+  return (
+    <>
+      <button ref={btnRef} onClick={() => { setOpen(o => !o); if (!open) load() }} aria-label={`Notifications${unread.length ? `, ${unread.length} unread` : ''}`}
+        aria-haspopup="dialog" aria-expanded={open}
+        className={`relative w-9 h-9 inline-flex items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${open ? 'bg-slate-100 text-slate-900' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}>
+        <Bell size={19} {...ICON} />
+        {unread.length > 0 && (
+          <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-semibold leading-[18px] text-center ring-2 ring-white tabular-nums">
+            {unread.length > 9 ? '9+' : unread.length}
+          </span>
+        )}
+      </button>
+
+      {open && pos && createPortal(
+        <div ref={panelRef} role="dialog" aria-label="Notifications" style={{ top: pos.top, right: pos.right }}
+          className="sc-menu fixed z-[900] w-[min(380px,calc(100vw-16px))] bg-white border border-slate-200 rounded-xl shadow-xl ring-1 ring-slate-900/5 overflow-hidden">
+          <div className="flex items-center justify-between px-4 pt-4 pb-2">
+            <p className="text-sm font-semibold text-slate-900">Notifications</p>
+            <button onClick={() => markRead(unread.map(n => n.key))} disabled={!unread.length}
+              className="text-xs font-medium text-emerald-700 hover:text-emerald-800 disabled:text-slate-300 disabled:cursor-default">Mark all as read</button>
+          </div>
+          <div className="px-4 flex gap-5 border-b border-slate-100">
+            {[['unread', 'Unread', unread.length], ['all', 'All', null]].map(([k, label, count]) => (
+              <button key={k} onClick={() => setTab(k)}
+                className={`relative -mb-px py-2 text-sm font-medium border-b-2 transition-colors ${tab === k ? 'border-emerald-600 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
+                {label}
+                {count > 0 && <span className="ml-1.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-slate-900 text-white text-[10px] font-semibold tabular-nums">{count}</span>}
+              </button>
+            ))}
+          </div>
+          <ul className="max-h-[420px] overflow-y-auto divide-y divide-slate-100">
+            {!loaded ? (
+              <li className="px-4 py-10 text-center text-sm text-slate-400">Loading…</li>
+            ) : shown.length === 0 ? (
+              <li className="px-4 py-10 text-center">
+                <Bell size={22} {...ICON} className="mx-auto text-slate-300" />
+                <p className="mt-2 text-sm text-slate-500">{tab === 'unread' ? 'You’re all caught up.' : 'No notifications in the last 30 days.'}</p>
+              </li>
+            ) : shown.map(n => {
+              const t = NOTIF_TYPES[n.type] || NOTIF_TYPES.inquiry_new
+              return (
+                <li key={n.key}>
+                  <button onClick={() => openItem(n)} className={`w-full text-left px-4 py-3 flex items-start gap-3 transition-colors hover:bg-slate-50 ${n.read ? '' : 'bg-emerald-50/40'}`}>
+                    <span className={`w-9 h-9 rounded-full ring-1 flex items-center justify-center flex-shrink-0 ${t.cls}`}><t.icon size={16} {...ICON} /></span>
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-sm text-slate-600 leading-snug">
+                        {n.who && <span className="font-semibold text-slate-900">{n.who} </span>}
+                        {n.text} <span className="font-semibold text-slate-900">{n.subject}</span>
+                      </span>
+                      <span className="block text-xs text-slate-400 mt-0.5">{agoShort(parsePH(n.at))}{n.code && n.code !== n.subject ? ` · ${n.code}` : ''}</span>
+                    </span>
+                    {!n.read && <span className="w-2 h-2 rounded-full bg-emerald-500 mt-2 flex-shrink-0" aria-label="Unread" />}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>,
+        document.body
+      )}
+    </>
+  )
+}
+
+// The bell is for anyone with admin access (admin, super admin, worker with admin access)
+function isAdminSession() {
+  try {
+    const u = JSON.parse(localStorage.getItem('sc_user')) || {}
+    return !!u.has_admin_access || ['admin', 'super_admin', 'superadmin'].includes(u.type)
+  } catch { return false }
+}
+
 // ── Top Bar ────────────────────────────────────────────────────
 export function TopBar({ onMenuToggle, items = NAV_ITEMS, rootLabel = 'Admin', userMenu = {} }) {
   const location = useLocation()
@@ -331,7 +474,10 @@ export function TopBar({ onMenuToggle, items = NAV_ITEMS, rootLabel = 'Admin', u
         </nav>
       </div>
 
-      <UserDropdown {...userMenu} />
+      <div className="flex items-center gap-1.5">
+        {isAdminSession() && <NotificationBell />}
+        <UserDropdown {...userMenu} />
+      </div>
     </header>
   )
 }
