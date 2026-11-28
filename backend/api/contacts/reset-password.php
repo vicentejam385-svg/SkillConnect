@@ -3,6 +3,7 @@ require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
 require_once __DIR__ . '/../../middleware/audit.php';
+require_once __DIR__ . '/../../helpers/password-notice.php';
 
 handleCors();
 header('Content-Type: application/json');
@@ -39,7 +40,7 @@ if (strlen($password) < 8) {
 try {
     $pdo = getDB();
 
-    $chk = $pdo->prepare("SELECT id, user_code, first_name, last_name FROM users WHERE id = ? AND type = 'client'");
+    $chk = $pdo->prepare("SELECT id, user_code, first_name, last_name, email FROM users WHERE id = ? AND type = 'client'");
     $chk->execute([$contactId]);
     $client = $chk->fetch();
     if (!$client) {
@@ -51,18 +52,26 @@ try {
     $pdo->prepare("UPDATE users SET password = ? WHERE id = ? AND type = 'client'")
         ->execute([password_hash($password, PASSWORD_BCRYPT), $contactId]);
 
-    $cName = trim($client['first_name'] . ' ' . $client['last_name']);
+    // Let the client know by email (the new password is not included)
+    $cName     = trim($client['first_name'] . ' ' . $client['last_name']);
+    $emailSent = passwordResetNotice($client['email'] ?? '', $cName, 'client');
+
     auditLog(array_merge(auditActor($auth), [
         'action'         => 'PASSWORD_RESET',
         'module'         => 'Client Access',
-        'description'    => 'Reset password for client "' . $cName . '" (' . $client['user_code'] . ')',
+        'description'    => 'Reset password for client "' . $cName . '" (' . $client['user_code'] . ')'
+                          . ($emailSent ? ' (notice emailed)' : ' (notice email not sent)'),
         'target_user_id' => $contactId,
         'target_type'    => 'users',
         'target_id'      => $contactId,
         'target_label'   => $cName,
     ]));
 
-    echo json_encode(['success' => true, 'message' => 'Password reset successfully.']);
+    echo json_encode([
+        'success'    => true,
+        'message'    => 'Password reset successfully.',
+        'email_sent' => $emailSent,
+    ]);
 } catch (Throwable $e) {
     http_response_code(500);
     echo json_encode(['success' => false, 'error' => 'Server error.']);

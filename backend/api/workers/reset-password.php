@@ -3,6 +3,7 @@ require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
 require_once __DIR__ . '/../../middleware/audit.php';
+require_once __DIR__ . '/../../helpers/password-notice.php';
 
 handleCors();
 header('Content-Type: application/json');
@@ -39,7 +40,7 @@ if (strlen($password) < 8) {
 try {
     $pdo = getDB();
 
-    $chk = $pdo->prepare("SELECT id, username FROM users WHERE id = ? AND type = 'worker'");
+    $chk = $pdo->prepare("SELECT id, username, first_name, last_name, email FROM users WHERE id = ? AND type = 'worker'");
     $chk->execute([$workerId]);
     $w = $chk->fetch();
     if (!$w) {
@@ -51,17 +52,26 @@ try {
     $pdo->prepare("UPDATE users SET password = ? WHERE id = ? AND type = 'worker'")
         ->execute([password_hash($password, PASSWORD_BCRYPT), $workerId]);
 
+    // Let the worker know by email (the new password is not included)
+    $wName     = trim(($w['first_name'] ?? '') . ' ' . ($w['last_name'] ?? ''));
+    $emailSent = passwordResetNotice($w['email'] ?? '', $wName, 'worker');
+
     auditLog(array_merge(auditActor($auth), [
         'action'         => 'PASSWORD_RESET',
         'module'         => 'Workers Access',
-        'description'    => 'Reset password for worker "' . $w['username'] . '"',
+        'description'    => 'Reset password for worker "' . $w['username'] . '"'
+                          . ($emailSent ? ' (notice emailed)' : ' (notice email not sent)'),
         'target_user_id' => $workerId,
         'target_type'    => 'users',
         'target_id'      => $workerId,
         'target_label'   => $w['username'],
     ]));
 
-    echo json_encode(['success' => true, 'message' => 'Password reset successfully.']);
+    echo json_encode([
+        'success'    => true,
+        'message'    => 'Password reset successfully.',
+        'email_sent' => $emailSent,
+    ]);
 } catch (PDOException $e) {
     http_response_code(500);
     error_log($e->getMessage()); echo json_encode(['success' => false, 'error' => 'Database error.']);
