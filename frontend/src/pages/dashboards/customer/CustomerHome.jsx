@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ClipboardList, CheckCircle2, Clock, Hammer, ArrowRight, CalendarCheck, Flag, Plus, ChevronRight, MapPin } from 'lucide-react'
+import { ClipboardList, CheckCircle2, Clock, Hammer, ArrowRight, CalendarCheck, Flag, ChevronRight, MapPin } from 'lucide-react'
 import { apiGet } from '../../../utils/api'
-import { ICON, MIN_SKELETON_MS, Skel, StatusBadge, EmptyState, btnPrimary, getCustomerInfo, fmtDate, fmtTime } from './CustomerUI'
+import { ICON, MIN_SKELETON_MS, Skel, StatusBadge, EmptyState, getCustomerInfo, fmtDate, fmtTime } from './CustomerUI'
 
 const greeting = () => {
   const h = new Date().getHours()
@@ -65,9 +65,6 @@ export default function CustomerHome() {
           <p className="text-sm text-slate-500">{greeting()}{firstName ? ',' : ''}</p>
           <h1 className="text-2xl sm:text-[30px] leading-tight font-semibold text-slate-900 tracking-tight">{firstName || 'Welcome back'}</h1>
         </div>
-        <button onClick={() => navigate('/customer/inquiries', { state: { newInquiry: true } })} className={btnPrimary}>
-          <Plus size={16} {...ICON} />New inquiry
-        </button>
       </div>
 
       {/* Stats */}

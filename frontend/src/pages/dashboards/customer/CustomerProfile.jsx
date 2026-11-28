@@ -1,13 +1,24 @@
 import { useState, useEffect } from 'react'
-import { RefreshCw, AlertCircle, Pencil, Lock, KeyRound, Eye, EyeOff, Mail, Phone, MapPin, User, Check } from 'lucide-react'
+import {
+  RefreshCw, AlertCircle, Pencil, Lock, KeyRound, Eye, EyeOff, Mail, Phone, MapPin, User, Check, X,
+  ShieldCheck, BadgeCheck, CalendarDays, ClipboardList, MessageSquare, Clock, Hash, Circle,
+} from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
 import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipality } from '@aivangogh/ph-address'
 import {
-  ICON, MIN_SKELETON_MS, Skel, Toast, useToast, PageHeader, inputCls, labelCls, btnPrimary, btnSecondary, getCustomerInfo,
+  ICON, MIN_SKELETON_MS, Skel, Toast, useToast, inputCls, labelCls, btnPrimary, btnSecondary, getCustomerInfo,
 } from './CustomerUI'
 
 const NCR_CODE = '1300000000'
 
+// ── Dates (created_at is UTC from the database, last_login_at is Philippine time) ──
+const parseUTC = s => { if (!s) return null; const d = new Date(String(s).replace(' ', 'T') + 'Z'); return isNaN(d) ? null : d }
+const parsePH  = s => { if (!s) return null; const d = new Date(String(s).replace(' ', 'T') + '+08:00'); return isNaN(d) ? null : d }
+const fmtDay   = d => d ? d.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', month: 'long', day: 'numeric', year: 'numeric' }) : '—'
+const fmtMonth = d => d ? d.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', month: 'short', year: 'numeric' }) : '—'
+const fmtWhen  = d => d ? `${d.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric' })} at ${d.toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit' })}` : '—'
+
+// ── Small pieces ───────────────────────────────────────────────
 function PasswordInput({ id, label, value, onChange, placeholder, autoComplete }) {
   const [show, setShow] = useState(false)
   return (
@@ -25,23 +36,58 @@ function PasswordInput({ id, label, value, onChange, placeholder, autoComplete }
   )
 }
 
-function InfoRow({ icon: Icon, label, value }) {
+function Card({ icon: Icon, title, sub, action, children, delay = 0, footer }) {
   return (
-    <div className="flex items-start gap-3 py-3">
-      <span className="w-9 h-9 rounded-lg bg-slate-50 ring-1 ring-slate-200 text-slate-400 flex items-center justify-center flex-shrink-0"><Icon size={16} {...ICON} /></span>
-      <div className="min-w-0">
-        <p className="text-xs text-slate-500">{label}</p>
-        <p className="text-sm text-slate-900 mt-0.5 break-words">{value || '—'}</p>
-      </div>
+    <section className="cx-rise bg-white rounded-2xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden" style={{ animationDelay: `${delay}ms` }}>
+      <header className="px-5 sm:px-6 py-4 flex items-center gap-3 border-b border-slate-100">
+        <span className="w-9 h-9 rounded-xl bg-emerald-50 ring-1 ring-emerald-100 text-emerald-600 flex items-center justify-center flex-shrink-0"><Icon size={17} {...ICON} /></span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-[15px] font-semibold text-slate-900 leading-tight">{title}</h2>
+          {sub && <p className="text-xs text-slate-500 mt-0.5">{sub}</p>}
+        </div>
+        {action}
+      </header>
+      {children}
+      {footer && <div className="px-5 sm:px-6 py-3 border-t border-slate-100 bg-slate-50/60 text-xs text-slate-500 flex items-center gap-1.5">{footer}</div>}
+    </section>
+  )
+}
+
+function Field({ icon: Icon, label, value, locked }) {
+  return (
+    <div className="group rounded-xl border border-slate-100 bg-slate-50/50 px-4 py-3 min-w-0">
+      <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+        <Icon size={13} {...ICON} />{label}
+        {locked && <Lock size={11} {...ICON} className="ml-auto text-slate-300" aria-label="Can't be changed here" />}
+      </p>
+      <p className="text-sm font-medium text-slate-900 mt-1 break-words">{value || <span className="text-slate-400 font-normal">Not set</span>}</p>
     </div>
   )
 }
+
+function Rule({ ok, children }) {
+  return (
+    <li className={`flex items-center gap-2 text-xs transition-colors ${ok ? 'text-emerald-700' : 'text-slate-500'}`}>
+      <span className={`w-4 h-4 rounded-full flex items-center justify-center flex-shrink-0 transition-colors ${ok ? 'bg-emerald-500 text-white' : 'ring-1 ring-slate-300 text-transparent'}`}>
+        <Check size={10} strokeWidth={3} />
+      </span>
+      {children}
+    </li>
+  )
+}
+
+const TABS = [
+  { key: 'info',     label: 'Personal information', short: 'Personal info', icon: User },
+  { key: 'security', label: 'Password & security',  short: 'Security',      icon: ShieldCheck },
+]
 
 // ── Customer Profile Page ──────────────────────────────────────
 export default function CustomerProfilePage() {
   const customer = getCustomerInfo()
   const [contact,   setContact]   = useState(null)
+  const [counts,    setCounts]    = useState({ jobs: null, inquiries: null })
   const [loading,   setLoading]   = useState(true)
+  const [tab,       setTab]       = useState('info')
   const [pwForm,    setPwForm]    = useState({ current: '', newPass: '', confirm: '' })
   const [pwLoading, setPwLoading] = useState(false)
   const [pwError,   setPwError]   = useState('')
@@ -55,11 +101,17 @@ export default function CustomerProfilePage() {
   useEffect(() => {
     const load = async () => {
       const started = Date.now()
-      try {
+      const [cData, jData, iData] = await Promise.all([
         // The server only returns the logged-in customer's own record
-        const cData = await apiGet('/api/contacts/list.php', { per_page: 1 })
-        setContact((cData.contacts || [])[0] || null)
-      } catch { /* show what we have from the login */ }
+        apiGet('/api/contacts/list.php', { per_page: 1 }).catch(() => ({})),
+        apiGet('/api/job-orders/list.php', { per_page: 200, mine: 1 }).catch(() => null),
+        apiGet('/api/inquiries/list.php', { per_page: 100 }).catch(() => null),
+      ])
+      setContact((cData.contacts || [])[0] || null)
+      setCounts({
+        jobs:      jData ? (jData.pagination?.total ?? (jData.job_orders || []).length) : null,
+        inquiries: iData ? (iData.pagination?.total ?? (iData.inquiries || []).length) : null,
+      })
       const wait = MIN_SKELETON_MS - (Date.now() - started)
       if (wait > 0) await new Promise(r => setTimeout(r, wait))
       setLoading(false)
@@ -80,7 +132,7 @@ export default function CustomerProfilePage() {
       : getAllProvinces().find(p => p.name.toLowerCase() === savedProvName.toLowerCase())?.psgcCode || ''
     const allCities   = matchedProv ? getMunicipalitiesByProvince(matchedProv) : []
     const matchedCity = allCities.find(c => c.name.toLowerCase() === savedCityName.toLowerCase())?.psgcCode || ''
-    setProfileForm({ province: matchedProv, city: matchedCity, barangay: savedBarangay, house_street: savedStreet })
+    setProfileForm({ province: matchedProv || NCR_CODE, city: matchedCity, barangay: savedBarangay, house_street: savedStreet })
     setEditMode(true)
   }
 
@@ -133,138 +185,260 @@ export default function CustomerProfilePage() {
     ? `${contact.first_name || ''} ${contact.last_name || ''}`.trim()
     : (customer?.first_name ? `${customer.first_name} ${customer.last_name || ''}`.trim() : customer?.name || '—')
   const initials = fullName.split(' ').filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('')
-  const strength = pwForm.newPass.length === 0 ? 0 : pwForm.newPass.length < 8 ? 1 : (/[A-Z]/.test(pwForm.newPass) && /\d/.test(pwForm.newPass) ? 3 : 2)
+  const email    = contact?.email  || customer?.email
+  const mobile   = contact?.mobile || customer?.mobile
+  const code     = contact?.contact_code || contact?.user_code
+  const status   = contact?.status || 'Active'
+  const joined   = parseUTC(contact?.created_at)
+  const lastIn   = parsePH(contact?.last_login_at)
+
+  const p = pwForm.newPass
+  const rules = { len: p.length >= 8, upper: /[A-Z]/.test(p), num: /\d/.test(p), match: !!p && p === pwForm.confirm }
+  const strength = p.length === 0 ? 0 : !rules.len ? 1 : (rules.upper && rules.num ? 3 : 2)
+
+  const stats = [
+    { icon: ClipboardList, label: 'Job orders',   value: counts.jobs },
+    { icon: MessageSquare, label: 'Inquiries',    value: counts.inquiries },
+    { icon: CalendarDays,  label: 'Joined',       value: joined ? fmtMonth(joined) : null },
+  ]
 
   return (
     <div className="space-y-6">
       <Toast toast={toast} />
-      <PageHeader title="My profile" sub="Your contact details and password." />
 
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-5 items-start">
-        {/* Details */}
-        <section className="cx-rise lg:col-span-3 bg-white rounded-2xl border border-slate-200 overflow-hidden" style={{ animationDelay: '60ms' }}>
-          <div className="px-5 sm:px-6 py-5 flex items-center gap-4 border-b border-slate-100">
-            {loading ? <Skel className="w-14 h-14 rounded-full" /> : (
-              <span className="w-14 h-14 rounded-full bg-emerald-50 ring-1 ring-emerald-200 text-emerald-700 text-lg font-semibold flex items-center justify-center flex-shrink-0">{initials || '?'}</span>
+      {/* ── Profile header ── */}
+      <section className="cx-rise relative bg-white rounded-2xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
+        <div className="relative h-28 sm:h-32 bg-gradient-to-br from-emerald-600 via-emerald-500 to-teal-500 overflow-hidden">
+          <svg className="absolute inset-0 w-full h-full opacity-[0.12]" aria-hidden="true">
+            <defs>
+              <pattern id="cx-grid" width="28" height="28" patternUnits="userSpaceOnUse">
+                <path d="M28 0H0V28" fill="none" stroke="white" strokeWidth="1" />
+              </pattern>
+            </defs>
+            <rect width="100%" height="100%" fill="url(#cx-grid)" />
+          </svg>
+          <div className="absolute -right-10 -top-16 w-56 h-56 rounded-full bg-white/10" />
+          <div className="absolute right-24 -bottom-20 w-40 h-40 rounded-full bg-white/10" />
+        </div>
+
+        <div className="px-5 sm:px-8 pb-5">
+          <div className="flex flex-col sm:flex-row sm:items-end gap-3 sm:gap-5">
+            {loading ? <Skel className="-mt-10 sm:-mt-12 w-20 h-20 sm:w-24 sm:h-24 rounded-2xl ring-4 ring-white" /> : (
+              <span className="relative -mt-10 sm:-mt-12 w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-gradient-to-br from-emerald-50 to-white ring-4 ring-white shadow-md text-emerald-700 text-2xl sm:text-3xl font-semibold flex items-center justify-center flex-shrink-0">
+                {initials || '?'}
+                <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white flex items-center justify-center shadow-sm">
+                  <BadgeCheck size={18} {...ICON} className="text-emerald-600" />
+                </span>
+              </span>
             )}
-            <div className="min-w-0">
-              {loading ? <><Skel className="h-4 w-40" /><Skel className="h-3 w-24 mt-2" /></> : <>
-                <h2 className="text-lg font-semibold text-slate-900 truncate">{fullName}</h2>
-                <p className="text-sm text-slate-500">Customer account</p>
+            <div className="min-w-0 flex-1 sm:pb-1">
+              {loading ? <><Skel className="h-6 w-52" /><Skel className="h-4 w-40 mt-2" /></> : <>
+                <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight truncate">{fullName}</h1>
+                <p className="text-sm text-slate-500 truncate mt-0.5">{email || 'Customer account'}</p>
               </>}
             </div>
-          </div>
-
-          <div className="px-5 sm:px-6 py-2">
-            {loading ? (
-              <div className="py-3 space-y-4">{[0, 1, 2, 3].map(i => <Skel key={i} className="h-10 w-full" />)}</div>
-            ) : (
-              <div className="divide-y divide-slate-100">
-                <InfoRow icon={User}  label="Full name" value={fullName} />
-                <InfoRow icon={Mail}  label="Email"     value={contact?.email || customer?.email} />
-                <InfoRow icon={Phone} label="Mobile"    value={contact?.mobile || customer?.mobile} />
-                {!editMode ? (
-                  <div className="flex items-start gap-3 py-3">
-                    <span className="w-9 h-9 rounded-lg bg-slate-50 ring-1 ring-slate-200 text-slate-400 flex items-center justify-center flex-shrink-0"><MapPin size={16} {...ICON} /></span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs text-slate-500">Address</p>
-                      <p className="text-sm text-slate-900 mt-0.5 break-words">{contact?.address || '—'}</p>
-                    </div>
-                    {contact && (
-                      <button onClick={startEdit} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-medium text-emerald-700 hover:bg-emerald-50 flex-shrink-0">
-                        <Pencil size={14} {...ICON} />Edit
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="cx-pop py-4 space-y-4">
-                    <p className="text-sm font-semibold text-slate-900">Edit address</p>
-                    <div>
-                      <label htmlFor="pf-prov" className={labelCls}>Province</label>
-                      <select id="pf-prov" value={profileForm.province} onChange={e => setProfileForm(f => ({ ...f, province: e.target.value, city: '', barangay: '' }))} className={inputCls}>
-                        <option value="">Select province…</option>
-                        <option value={NCR_CODE}>Metro Manila</option>
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label htmlFor="pf-city" className={labelCls}>City / municipality</label>
-                        <select id="pf-city" disabled={!profileForm.province} value={profileForm.city} onChange={e => setProfileForm(f => ({ ...f, city: e.target.value, barangay: '' }))} className={inputCls}>
-                          <option value="">Select city…</option>
-                          {profileCities.map(c => <option key={c.psgcCode} value={c.psgcCode}>{c.name}</option>)}
-                        </select>
-                      </div>
-                      <div>
-                        <label htmlFor="pf-brgy" className={labelCls}>Barangay</label>
-                        <select id="pf-brgy" disabled={!profileForm.city} value={profileForm.barangay} onChange={e => setProfileForm(f => ({ ...f, barangay: e.target.value }))} className={inputCls}>
-                          <option value="">Select barangay…</option>
-                          {profileBarangays.map(b => <option key={b.name} value={b.name}>{b.name}</option>)}
-                        </select>
-                      </div>
-                    </div>
-                    <div>
-                      <label htmlFor="pf-street" className={labelCls}>House no. &amp; street</label>
-                      <input id="pf-street" value={profileForm.house_street} onChange={e => setProfileForm(f => ({ ...f, house_street: e.target.value }))}
-                        placeholder="e.g. 123 Rizal Street" className={inputCls} />
-                    </div>
-                    <div className="flex justify-end gap-3 pt-1">
-                      <button onClick={() => setEditMode(false)} disabled={saving} className={btnSecondary}>Cancel</button>
-                      <button onClick={saveAddress} disabled={saving} className={btnPrimary}>
-                        {saving ? <RefreshCw size={15} {...ICON} className="animate-spin" /> : <Check size={16} {...ICON} />}{saving ? 'Saving…' : 'Save address'}
-                      </button>
-                    </div>
-                  </div>
+            {!loading && (
+              <div className="flex flex-wrap items-center gap-2 sm:pb-1.5">
+                <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-emerald-50 ring-1 ring-inset ring-emerald-200 text-emerald-700 text-xs font-medium">
+                  <Circle size={7} fill="currentColor" strokeWidth={0} />{status}
+                </span>
+                <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-slate-50 ring-1 ring-inset ring-slate-200 text-slate-600 text-xs font-medium">
+                  <User size={12} {...ICON} />Customer
+                </span>
+                {code && (
+                  <span className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-slate-50 ring-1 ring-inset ring-slate-200 text-slate-600 text-xs font-medium tabular-nums">
+                    <Hash size={12} {...ICON} />{code}
+                  </span>
                 )}
               </div>
             )}
           </div>
-          <p className="px-5 sm:px-6 py-3.5 border-t border-slate-100 bg-slate-50/60 text-xs text-slate-500">
-            To change your name, email or mobile number, please contact us.
-          </p>
-        </section>
 
-        {/* Password */}
-        <section className="cx-rise lg:col-span-2 bg-white rounded-2xl border border-slate-200 overflow-hidden" style={{ animationDelay: '120ms' }}>
-          <header className="px-5 sm:px-6 py-5 border-b border-slate-100 flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-emerald-50 ring-1 ring-emerald-100 text-emerald-600 flex items-center justify-center"><Lock size={18} {...ICON} /></span>
-            <div>
-              <h2 className="text-[15px] font-semibold text-slate-900">Change password</h2>
-              <p className="text-xs text-slate-500 mt-0.5">At least 8 characters.</p>
-            </div>
-          </header>
-          <form className="px-5 sm:px-6 py-5 space-y-4" onSubmit={e => { e.preventDefault(); handleChangePassword() }}>
-            <PasswordInput id="pw-cur"  label="Current password" value={pwForm.current} autoComplete="current-password"
-              onChange={e => setPwForm(f => ({ ...f, current: e.target.value }))} placeholder="Enter your current password" />
-            <div>
-              <PasswordInput id="pw-new" label="New password" value={pwForm.newPass} autoComplete="new-password"
-                onChange={e => setPwForm(f => ({ ...f, newPass: e.target.value }))} placeholder="At least 8 characters" />
-              {strength > 0 && (
-                <div className="mt-2 flex items-center gap-2" aria-live="polite">
-                  <div className="flex-1 grid grid-cols-3 gap-1">
-                    {[1, 2, 3].map(n => (
-                      <span key={n} className={`h-1 rounded-full ${n <= strength ? (strength === 1 ? 'bg-red-400' : strength === 2 ? 'bg-amber-400' : 'bg-emerald-500') : 'bg-slate-200'}`} />
-                    ))}
+          {/* Quick facts */}
+          <dl className="mt-5 grid grid-cols-3 rounded-xl border border-slate-100 bg-slate-50/50 divide-x divide-slate-100">
+            {stats.map(({ icon: Icon, label, value }) => (
+              <div key={label} className="px-3 sm:px-5 py-3 min-w-0">
+                <dt className="flex items-center gap-1.5 text-[11px] sm:text-xs text-slate-500 truncate"><Icon size={13} {...ICON} className="flex-shrink-0" />{label}</dt>
+                <dd className="mt-0.5 text-base sm:text-lg font-semibold text-slate-900 tabular-nums truncate">
+                  {loading ? <Skel className="h-5 w-12 mt-1" /> : (value ?? '—')}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+
+        {/* Tabs */}
+        <nav className="px-5 sm:px-8 flex gap-6 border-t border-slate-100" role="tablist" aria-label="Profile sections">
+          {TABS.map(({ key, label, short, icon: Icon }) => (
+            <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
+              className={`relative inline-flex items-center gap-2 py-3.5 text-sm font-medium whitespace-nowrap transition-colors
+                ${tab === key ? 'text-emerald-700' : 'text-slate-500 hover:text-slate-800'}`}>
+              <Icon size={16} {...ICON} /><span className="sm:hidden">{short}</span><span className="hidden sm:inline">{label}</span>
+              {tab === key && <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-emerald-600" />}
+            </button>
+          ))}
+        </nav>
+      </section>
+
+      {/* ── Personal information ── */}
+      {tab === 'info' && (
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-5 items-start">
+          <div className="lg:col-span-3">
+            <Card icon={User} title="Contact details" sub="How Emerald Builders reaches you." delay={60}
+              footer={<><Lock size={12} {...ICON} />To change your name, email or mobile number, please contact us.</>}>
+              <div className="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {loading ? [0, 1, 2, 3].map(i => <Skel key={i} className="h-[66px] rounded-xl" />) : <>
+                  <Field icon={User}  label="First name" value={contact?.first_name || customer?.first_name} locked />
+                  <Field icon={User}  label="Last name"  value={contact?.last_name  || customer?.last_name}  locked />
+                  <Field icon={Mail}  label="Email"      value={email}  locked />
+                  <Field icon={Phone} label="Mobile"     value={mobile} locked />
+                </>}
+              </div>
+            </Card>
+          </div>
+
+          <div className="lg:col-span-2">
+            <Card icon={MapPin} title="Address" sub="Where we do the work." delay={120}
+              action={!loading && contact && !editMode && (
+                <button onClick={startEdit} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 text-[13px] font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors">
+                  <Pencil size={13} {...ICON} />Edit
+                </button>
+              )}>
+              {loading ? <div className="p-5 sm:p-6"><Skel className="h-24 rounded-xl" /></div> : !editMode ? (
+                <div className="p-5 sm:p-6">
+                  {contact?.address ? (
+                    <div className="rounded-xl border border-slate-100 bg-slate-50/50 p-4">
+                      {(() => {
+                        const parts = contact.address.split(', ')
+                        const street = parts.length >= 4 ? parts.slice(0, parts.length - 3).join(', ') : parts[0]
+                        const rest = parts.length >= 4 ? parts.slice(parts.length - 3).join(', ') : parts.slice(1).join(', ')
+                        return <>
+                          <p className="text-sm font-medium text-slate-900 break-words">{street}</p>
+                          {rest && <p className="text-sm text-slate-500 mt-0.5 break-words">{rest}</p>}
+                        </>
+                      })()}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-slate-200 p-5 text-center">
+                      <MapPin size={20} {...ICON} className="mx-auto text-slate-300" />
+                      <p className="text-sm text-slate-500 mt-2">No address yet.</p>
+                      {contact && <button onClick={startEdit} className="mt-2 text-sm font-medium text-emerald-700 hover:text-emerald-800">Add address</button>}
+                    </div>
+                  )}
+                  <p className="mt-3 text-xs text-slate-500">We serve Metro Manila only.</p>
+                </div>
+              ) : (
+                <div className="cx-pop p-5 sm:p-6 space-y-4">
+                  <div>
+                    <label className={labelCls}>Province</label>
+                    <div className={`${inputCls} flex items-center justify-between bg-slate-100/70 text-slate-600 cursor-default`}>
+                      Metro Manila <Lock size={13} {...ICON} className="text-slate-400" />
+                    </div>
                   </div>
-                  <span className="text-[11px] text-slate-500 w-14 text-right">{['', 'Too short', 'Okay', 'Strong'][strength]}</span>
+                  <div>
+                    <label htmlFor="pf-city" className={labelCls}>City / municipality</label>
+                    <select id="pf-city" value={profileForm.city} onChange={e => setProfileForm(f => ({ ...f, city: e.target.value, barangay: '' }))} className={inputCls}>
+                      <option value="">Select city…</option>
+                      {profileCities.map(c => <option key={c.psgcCode} value={c.psgcCode}>{c.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="pf-brgy" className={labelCls}>Barangay</label>
+                    <select id="pf-brgy" disabled={!profileForm.city} value={profileForm.barangay} onChange={e => setProfileForm(f => ({ ...f, barangay: e.target.value }))} className={inputCls}>
+                      <option value="">Select barangay…</option>
+                      {profileBarangays.map(b => <option key={b.name} value={b.name}>{b.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="pf-street" className={labelCls}>House no. &amp; street</label>
+                    <input id="pf-street" value={profileForm.house_street} onChange={e => setProfileForm(f => ({ ...f, house_street: e.target.value }))}
+                      placeholder="e.g. 123 Rizal Street" className={inputCls} />
+                  </div>
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button onClick={() => setEditMode(false)} disabled={saving} className={btnSecondary}><X size={15} {...ICON} />Cancel</button>
+                    <button onClick={saveAddress} disabled={saving} className={btnPrimary}>
+                      {saving ? <RefreshCw size={15} {...ICON} className="animate-spin" /> : <Check size={16} {...ICON} />}{saving ? 'Saving…' : 'Save'}
+                    </button>
+                  </div>
                 </div>
               )}
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* ── Password & security ── */}
+      {tab === 'security' && (
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-5 items-start">
+          <div className="lg:col-span-3">
+            <Card icon={KeyRound} title="Change password" sub="Use a password you don't use anywhere else." delay={60}>
+              <form className="p-5 sm:p-6 space-y-4" onSubmit={e => { e.preventDefault(); handleChangePassword() }}>
+                <PasswordInput id="pw-cur" label="Current password" value={pwForm.current} autoComplete="current-password"
+                  onChange={e => setPwForm(f => ({ ...f, current: e.target.value }))} placeholder="Enter your current password" />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <PasswordInput id="pw-new" label="New password" value={pwForm.newPass} autoComplete="new-password"
+                    onChange={e => setPwForm(f => ({ ...f, newPass: e.target.value }))} placeholder="At least 8 characters" />
+                  <PasswordInput id="pw-conf" label="Confirm new password" value={pwForm.confirm} autoComplete="new-password"
+                    onChange={e => setPwForm(f => ({ ...f, confirm: e.target.value }))} placeholder="Type it again" />
+                </div>
+
+                {/* Strength + rules */}
+                <div className="rounded-xl border border-slate-100 bg-slate-50/50 p-4">
+                  <div className="flex items-center gap-3" aria-live="polite">
+                    <div className="flex-1 grid grid-cols-3 gap-1.5">
+                      {[1, 2, 3].map(n => (
+                        <span key={n} className={`h-1.5 rounded-full transition-colors ${n <= strength ? (strength === 1 ? 'bg-red-400' : strength === 2 ? 'bg-amber-400' : 'bg-emerald-500') : 'bg-slate-200'}`} />
+                      ))}
+                    </div>
+                    <span className="text-xs font-medium text-slate-600 w-16 text-right">{['Strength', 'Too short', 'Okay', 'Strong'][strength]}</span>
+                  </div>
+                  <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <Rule ok={rules.len}>At least 8 characters</Rule>
+                    <Rule ok={rules.upper}>One capital letter</Rule>
+                    <Rule ok={rules.num}>One number</Rule>
+                    <Rule ok={rules.match}>Both new passwords match</Rule>
+                  </ul>
+                </div>
+
+                {pwError && (
+                  <p className="cx-shake flex items-center gap-2 text-xs text-red-600 bg-red-50 ring-1 ring-red-200 rounded-lg px-3 py-2.5">
+                    <AlertCircle size={14} {...ICON} className="flex-shrink-0" />{pwError}
+                  </p>
+                )}
+
+                <div className="flex justify-end pt-1">
+                  <button type="submit" disabled={pwLoading} className={`${btnPrimary} w-full sm:w-auto`}>
+                    {pwLoading ? <RefreshCw size={15} {...ICON} className="animate-spin" /> : <KeyRound size={16} {...ICON} />}
+                    {pwLoading ? 'Updating…' : 'Update password'}
+                  </button>
+                </div>
+              </form>
+            </Card>
+          </div>
+
+          <div className="lg:col-span-2 space-y-5">
+            <Card icon={ShieldCheck} title="Account activity" sub="Recent sign-in details." delay={120}>
+              <ul className="divide-y divide-slate-100">
+                {[
+                  { icon: Clock,        label: 'Last sign-in',    value: lastIn ? fmtWhen(lastIn) : null },
+                  { icon: CalendarDays, label: 'Account created', value: joined ? fmtDay(joined) : null },
+                  { icon: BadgeCheck,   label: 'Account status',  value: status },
+                ].map(({ icon: Icon, label, value }) => (
+                  <li key={label} className="px-5 sm:px-6 py-3.5 flex items-center gap-3">
+                    <Icon size={16} {...ICON} className="text-slate-400 flex-shrink-0" />
+                    <span className="text-sm text-slate-500 flex-1">{label}</span>
+                    <span className="text-sm font-medium text-slate-900 text-right">{loading ? <Skel className="h-4 w-24" /> : (value || '—')}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+            <div className="cx-rise rounded-2xl border border-amber-200 bg-amber-50/60 p-4 flex gap-3" style={{ animationDelay: '180ms' }}>
+              <AlertCircle size={18} {...ICON} className="text-amber-600 flex-shrink-0 mt-0.5" />
+              <p className="text-xs text-amber-800 leading-relaxed">Don't recognize a sign-in, or got an email that your password was changed and it wasn't you? Contact Emerald Builders right away.</p>
             </div>
-            <PasswordInput id="pw-conf" label="Confirm new password" value={pwForm.confirm} autoComplete="new-password"
-              onChange={e => setPwForm(f => ({ ...f, confirm: e.target.value }))} placeholder="Type the new password again" />
-
-            {pwError && (
-              <p className="cx-shake flex items-center gap-2 text-xs text-red-600 bg-red-50 ring-1 ring-red-200 rounded-lg px-3 py-2.5">
-                <AlertCircle size={14} {...ICON} className="flex-shrink-0" />{pwError}
-              </p>
-            )}
-
-            <button type="submit" disabled={pwLoading} className={`${btnPrimary} w-full`}>
-              {pwLoading ? <RefreshCw size={15} {...ICON} className="animate-spin" /> : <KeyRound size={16} {...ICON} />}
-              {pwLoading ? 'Updating…' : 'Update password'}
-            </button>
-          </form>
-        </section>
-      </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
