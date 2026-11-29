@@ -133,7 +133,9 @@ export default function CustomerInquiriesPage() {
     const started = Date.now()
     try {
       const data = await apiGet('/api/inquiries/list.php', { per_page: 100 })
-      setInquiries(data.inquiries || [])
+      // Accepted (Won) inquiries are not listed here: the customer sees them in the bell,
+      // and the work continues under My job orders
+      setInquiries((data.inquiries || []).filter(i => !['Won', 'Converted'].includes(i.status)))
     } catch {
       showToast('Could not load your inquiries.', 'error')
     }
