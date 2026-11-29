@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import { getDeviceId } from '../utils/device'
 import {
   Eye, EyeOff, AlertCircle, ArrowRight, ArrowLeft, HardHat, User, Lock, Loader2,
   ClipboardList, CalendarDays, LineChart,
@@ -18,6 +19,8 @@ const FEATURES = [
 const MAX_ATTEMPTS = 5
 const LOCKOUT_MS   = 15 * 60 * 1000 // 15 minutes
 
+// The lock is saved in THIS browser only (localStorage), matching the server,
+// which also locks the account on this browser only.
 function getLockoutState(credential) {
   try {
     const raw = localStorage.getItem(`login_lock_${credential.toLowerCase()}`)
@@ -139,7 +142,8 @@ export default function LoginPage() {
 
     setLoading(true)
     try {
-      const user = await login(credential.trim(), password)
+      // Send this browser's ID so a lock only affects this browser
+      const user = await login(credential.trim(), password, getDeviceId())
 
       clearLockoutState(credential)
       setAttemptsLeft(MAX_ATTEMPTS)
@@ -176,7 +180,7 @@ export default function LoginPage() {
           setLockoutState(credential, { attempts, lockedUntil: ts })
           setLockedUntil(ts)
           setAttemptsLeft(0)
-          showError('Too many failed attempts. Account locked for 15 minutes.')
+          showError('Too many failed attempts. Sign-in on this browser is paused for 15 minutes.')
         } else {
           setLockoutState(credential, { attempts, lockedUntil: null })
           setAttemptsLeft(remaining)
@@ -309,7 +313,7 @@ export default function LoginPage() {
                   {isLocked ? (
                     <>
                       <p className="font-medium">Too many attempts</p>
-                      <p className="text-xs mt-0.5 text-amber-800/90">For your security, sign-in is paused. Try again in <span className="font-semibold tabular-nums">{countdown}</span>, or reset your password.</p>
+                      <p className="text-xs mt-0.5 text-amber-800/90">For your security, sign-in on this browser is paused. Try again in <span className="font-semibold tabular-nums">{countdown}</span>, or reset your password.</p>
                     </>
                   ) : (
                     <>

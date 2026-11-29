@@ -5,27 +5,42 @@ import LoginPage from './pages/LoginPage'
 import SuperAdminDashboard from './pages/dashboards/superadmin/SuperAdminDashboard'
 import AdminDashboard from './pages/dashboards/admin/AdminDashboard'
 import WorkerDashboard from './pages/dashboards/worker/WorkerDashboard'
-import CustomerDashboard from './pages/dashboards/customer/CustomerDashboard' 
+import CustomerDashboard from './pages/dashboards/customer/CustomerDashboard'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import InquiryResponse from './pages/InquiryResponse'
+import NotFoundPage from './pages/NotFoundPage'
+import AccessDeniedPage from './pages/AccessDeniedPage'
 
-function ProtectedRoute({ children, allowedRoles }) {
-  const { user, loading } = useAuth()
-  if (loading) return (
-    <div className="min-h-screen bg-steel-950 flex items-center justify-center">
-      <div className="flex flex-col items-center gap-4">
-        <div className="w-10 h-10 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" />
-        <span className="font-display text-slate-400 tracking-widest text-sm uppercase">Loading...</span>
-      </div>
+function Loading() {
+  return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+      <div className="w-9 h-9 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" aria-label="Loading" />
     </div>
   )
+}
+
+// Worker and customer pages: not signed in → login; wrong role → own dashboard
+function ProtectedRoute({ children, allowedRoles }) {
+  const { user, loading } = useAuth()
+  if (loading) return <Loading />
   if (!user) return <Navigate to="/login" replace />
-  // Authenticated but wrong role for this route — send them to their
-  // own dashboard instead of logging them out (handles role-switch races too).
   if (allowedRoles && !allowedRoles.includes(user.loginRole)) {
     return <Navigate to="/dashboard" replace />
   }
   return children
+}
+
+// Staff areas (/admin, /superadmin):
+//   - the right role                         → the page
+//   - the other staff role (Admin ↔ Super Admin) → 403 Access denied
+//   - not signed in, worker or customer        → 404 Not found (so the page looks like it doesn't exist)
+const STAFF_ROLES = ['admin', 'super_admin']
+function StaffRoute({ children, role }) {
+  const { user, loading } = useAuth()
+  if (loading) return <Loading />
+  if (user?.loginRole === role) return children
+  if (STAFF_ROLES.includes(user?.loginRole)) return <AccessDeniedPage />
+  return <NotFoundPage />
 }
 
 function RoleRouter() {
@@ -50,14 +65,14 @@ export default function App() {
           <Route path="/inquiry-response" element={<InquiryResponse />} />
           <Route path="/dashboard" element={<ProtectedRoute><RoleRouter /></ProtectedRoute>} />
           <Route path="/superadmin/*" element={
-            <ProtectedRoute allowedRoles={['super_admin']}>
+            <StaffRoute role="super_admin">
               <SuperAdminDashboard />
-            </ProtectedRoute>
+            </StaffRoute>
           } />
           <Route path="/admin/*" element={
-            <ProtectedRoute allowedRoles={['admin']}>
+            <StaffRoute role="admin">
               <AdminDashboard />
-            </ProtectedRoute>
+            </StaffRoute>
           } />
           <Route path="/worker/*" element={
             <ProtectedRoute allowedRoles={['worker']}>
@@ -69,7 +84,8 @@ export default function App() {
               <CustomerDashboard />
             </ProtectedRoute>
           } />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          {/* Any other address: a clean 404 page */}
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>

@@ -1,7 +1,7 @@
 <?php
 // api/auth/login.php — Unified login for skillconnect_new_db
 // One users table (superadmin / admin / worker / client) + roles table for admin access.
-// Server-side brute-force protection is unchanged.
+// Brute-force protection: per browser + account (see RATE LIMIT below).
 
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../config/db.php';
@@ -18,40 +18,53 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 // ══════════════════════════════════════════════════════════════
-// RATE LIMIT HELPERS
-// The lock is per ACCOUNT: typing the username or the email counts toward the
-// same 5 tries. Unknown usernames/emails are counted by what was typed.
-// $key = rlKey(...) below; $credential = what the person typed (for the audit log).
+// RATE LIMIT — per BROWSER + ACCOUNT (not per IP address)
+// Every browser sends its own random ID (device_id). 5 wrong passwords lock
+// that account on that browser only, for 15 minutes; other browsers/phones
+// can still sign in. Username and email share one counter (key = user:<id>).
+// If a browser sends no ID, the IP address is used as a fallback.
+// Saved in the login_attempts table (sql/12_login_attempts.sql).
 // ══════════════════════════════════════════════════════════════
 define('MAX_ATTEMPTS',     5);
 define('LOCKOUT_SECONDS',  15 * 60); // 15 minutes
 
 function rlKey(?array $row, string $credential): string {
-    return $row ? 'user:' . $row['id'] : 'typed:' . strtolower(trim($credential));
+    return $row ? 'user:' . $row['id'] : 'typed:' . mb_substr(strtolower(trim($credential)), 0, 180);
 }
 
-function rl_file(string $key): string {
-    $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
-    return sys_get_temp_dir() . '/sc_lock_' . md5($key . '|' . $ip) . '.json';
+function rlDevice(array $body): string {
+    $id = (string)($body['device_id'] ?? ($_SERVER['HTTP_X_DEVICE_ID'] ?? ''));
+    if (preg_match('/^[A-Za-z0-9-]{16,64}$/', $id)) return $id;
+    return 'ip-' . md5($_SERVER['REMOTE_ADDR'] ?? 'unknown');   // fallback: no browser ID sent
 }
 
-function rl_get(string $credential): array {
-    $f = rl_file($credential);
-    if (!file_exists($f)) return ['attempts' => 0, 'locked_until' => null];
-    return json_decode(file_get_contents($f), true) ?: ['attempts' => 0, 'locked_until' => null];
+function rlNow(): DateTime { return new DateTime('now', new DateTimeZone('Asia/Manila')); }
+
+function rl_get(PDO $pdo, string $device, string $key): array {
+    $st = $pdo->prepare("SELECT attempts, locked_until FROM login_attempts WHERE device_id = ? AND account_key = ?");
+    $st->execute([$device, $key]);
+    $r = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$r) return ['attempts' => 0, 'locked_until' => null];
+    $until = $r['locked_until'] ? (new DateTime($r['locked_until'], new DateTimeZone('Asia/Manila')))->getTimestamp() : null;
+    return ['attempts' => (int)$r['attempts'], 'locked_until' => $until];
 }
 
-function rl_set(string $credential, array $state): void {
-    file_put_contents(rl_file($credential), json_encode($state), LOCK_EX);
+function rl_set(PDO $pdo, string $device, string $key, int $attempts, ?int $lockedUntil): void {
+    $tz   = new DateTimeZone('Asia/Manila');
+    $lock = $lockedUntil ? (new DateTime('@' . $lockedUntil))->setTimezone($tz)->format('Y-m-d H:i:s') : null;
+    $pdo->prepare(
+        "INSERT INTO login_attempts (device_id, account_key, attempts, locked_until, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE attempts = VALUES(attempts), locked_until = VALUES(locked_until), updated_at = VALUES(updated_at)"
+    )->execute([$device, $key, $attempts, $lock, rlNow()->format('Y-m-d H:i:s')]);
 }
 
-function rl_clear(string $credential): void {
-    $f = rl_file($credential);
-    if (file_exists($f)) unlink($f);
+function rl_clear(PDO $pdo, string $device, string $key): void {
+    $pdo->prepare("DELETE FROM login_attempts WHERE device_id = ? AND account_key = ?")->execute([$device, $key]);
 }
 
-function rl_check(string $key, string $credential): void {
-    $state = rl_get($key);
+function rl_check(PDO $pdo, string $device, string $key, string $credential): void {
+    $state = rl_get($pdo, $device, $key);
     $now   = time();
 
     if (!empty($state['locked_until'])) {
@@ -64,7 +77,7 @@ function rl_check(string $key, string $credential): void {
                 'actor_type'  => 'guest',
                 'action'      => 'ACCESS_DENIED',
                 'module'      => 'Auth',
-                'description' => 'Login blocked: too many failed attempts for "' . mb_substr($credential, 0, 100) . '" (locked)',
+                'description' => 'Login blocked on this browser: too many failed attempts for "' . mb_substr($credential, 0, 100) . '" (locked)',
                 'status'      => 'failed',
             ]);
 
@@ -77,34 +90,30 @@ function rl_check(string $key, string $credential): void {
             ]);
             exit;
         }
-        rl_clear($key);
+        rl_clear($pdo, $device, $key);   // lock is over: start again from 0
     }
 }
 
 // ── Returns how many attempts are left after this failure ─────
-function rl_fail(string $credential): int {
-    $state     = rl_get($credential);
-    $attempts  = ($state['attempts'] ?? 0) + 1;
-    $remaining = MAX_ATTEMPTS - $attempts;
+function rl_fail(PDO $pdo, string $device, string $key): int {
+    $state    = rl_get($pdo, $device, $key);
+    $attempts = ($state['attempts'] ?? 0) + 1;
 
     if ($attempts >= MAX_ATTEMPTS) {
-        rl_set($credential, [
-            'attempts'     => $attempts,
-            'locked_until' => time() + LOCKOUT_SECONDS,
-        ]);
+        rl_set($pdo, $device, $key, $attempts, time() + LOCKOUT_SECONDS);
         return 0;
     }
-
-    rl_set($credential, [
-        'attempts'     => $attempts,
-        'locked_until' => null,
-    ]);
-
-    return max(0, $remaining);
+    rl_set($pdo, $device, $key, $attempts, null);
+    return max(0, MAX_ATTEMPTS - $attempts);
 }
 
-function rl_success(string $credential): void {
-    rl_clear($credential);
+function rl_success(PDO $pdo, string $device, string $key): void {
+    rl_clear($pdo, $device, $key);
+    // Light clean-up: forget old rows (no lock, not touched for a day)
+    if (random_int(1, 50) === 1) {
+        $pdo->prepare("DELETE FROM login_attempts WHERE updated_at < ? AND (locked_until IS NULL OR locked_until < ?)")
+            ->execute([rlNow()->modify('-1 day')->format('Y-m-d H:i:s'), rlNow()->format('Y-m-d H:i:s')]);
+    }
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -129,6 +138,7 @@ function checkPassword(string $input, ?string $hash): bool {
 $body       = json_decode(file_get_contents('php://input'), true) ?? [];
 $credential = trim($body['username'] ?? '');
 $password   = trim($body['password'] ?? '');
+$deviceId   = rlDevice($body);
 
 if (!$credential || !$password) {
     http_response_code(422);
@@ -164,7 +174,7 @@ try {
 
     // Lock check happens after the lookup so username and email share one counter
     $rlKey = rlKey($row, $credential);
-    rl_check($rlKey, $credential);
+    rl_check($pdo, $deviceId, $rlKey, $credential);
 
     // ── Unknown user or wrong password → same generic error ───
     $fullName = $row
@@ -172,12 +182,12 @@ try {
         : '';
 
     if (!$row || !checkPassword($password, $row['pw_hash'])) {
-        $left  = rl_fail($rlKey);
+        $left  = rl_fail($pdo, $deviceId, $rlKey);
         $shown = mb_substr($credential, 0, 100);
         $desc  = $row
             ? 'Failed login: incorrect password for "' . $shown . '"'
             : 'Failed login: no account matches "' . $shown . '"';
-        if ($left === 0) $desc .= ' — account locked for 15 minutes';
+        if ($left === 0) $desc .= ' — locked on this browser for 15 minutes';
 
         auditLog([
             'actor_user_id'  => $row['id'] ?? null,
@@ -225,7 +235,7 @@ try {
         jsonError($msg, 403);
     }
 
-    rl_success($rlKey);
+    rl_success($pdo, $deviceId, $rlKey);
 
     // Remember the sign-in time (Philippine time) for "Last active" in Contacts
     try {
