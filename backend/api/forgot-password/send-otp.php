@@ -1,8 +1,8 @@
 <?php
 // api/forgot-password/send-otp.php
 // Step 1 of Forgot Password: emails a 6-digit code (Brevo).
-// The answer is the same whether or not the email has an account, so nobody can
-// use this page to find out which emails are registered.
+// Only emails that have an account can continue to step 2; any other email gets an
+// error and stays on step 1.
 
 require_once __DIR__ . '/../../helpers/password-reset.php';
 prStart();
@@ -16,7 +16,7 @@ const MAX_SENDS_PER_HR  = 5;   // at most 5 codes per email per hour
 const PR_FROM_EMAIL     = 'luzongabril@gmail.com';            // must be a verified sender in Brevo
 const PR_FROM_NAME      = 'SkillConnect – Emerald Builders';
 
-$GENERIC = 'If that email has an account, we sent a 6-digit code to it.';
+$SENT = 'We sent a 6-digit code to your email.';
 
 $email = prEmail(prInput());
 
@@ -28,9 +28,13 @@ try {
     $stmt->execute([$email]);
     $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    // No account, no password yet, or Suspended (3) / Blacklisted (6): say the same thing, send nothing
-    if (!$user || empty($user['password']) || in_array((int)$user['status_id'], [3, 6], true)) {
-        prOk($GENERIC);
+    // No account (or no password set yet): stop here, the page stays on step 1
+    if (!$user || empty($user['password'])) {
+        prFail(404, "We couldn't find an account with that email. Please check it and try again.");
+    }
+    // Suspended (3) / Blacklisted (6): no reset code
+    if (in_array((int)$user['status_id'], [3, 6], true)) {
+        prFail(403, "This account can't reset its password. Please contact the admin.");
     }
 
     // ── Limits: one code a minute, five an hour ────────────────────────────
@@ -130,7 +134,7 @@ HTML;
         prFail(502, "We couldn't send the email right now. Please try again in a moment.");
     }
 
-    prOk($GENERIC);
+    prOk($SENT);
 } catch (Throwable $e) {
     error_log('[forgot-password] send-otp: ' . $e->getMessage());
     prFail(500, 'Something went wrong. Please try again.');
