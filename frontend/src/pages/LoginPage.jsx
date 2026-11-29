@@ -2,7 +2,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { getDeviceId } from '../utils/device'
+import { apiGet } from '../utils/api'
 import {
   Eye, EyeOff, AlertCircle, ArrowRight, ArrowLeft, HardHat, User, Lock, Loader2,
   ClipboardList, CalendarDays, LineChart,
@@ -17,23 +17,13 @@ const FEATURES = [
 ]
 
 const MAX_ATTEMPTS = 5
-const LOCKOUT_MS   = 15 * 60 * 1000 // 15 minutes
 
-// The lock is saved in THIS browser only (localStorage), matching the server,
-// which also locks the account on this browser only.
-function getLockoutState(credential) {
-  try {
-    const raw = localStorage.getItem(`login_lock_${credential.toLowerCase()}`)
-    if (!raw) return { attempts: 0, lockedUntil: null }
-    return JSON.parse(raw)
-  } catch { return { attempts: 0, lockedUntil: null } }
-}
-function setLockoutState(credential, state) {
-  localStorage.setItem(`login_lock_${credential.toLowerCase()}`, JSON.stringify(state))
-}
-function clearLockoutState(credential) {
-  localStorage.removeItem(`login_lock_${credential.toLowerCase()}`)
-}
+// The lock is decided by the SERVER (it recognizes this browser), so refreshing,
+// a private / incognito window or clearing data does not remove it.
+// A copy is kept here only so the frozen form shows instantly while the page loads.
+const LOCK_KEY = 'sc_login_locked_until'
+const readLocalLock = () => { try { const v = Number(localStorage.getItem(LOCK_KEY)); return v > Date.now() ? v : null } catch { return null } }
+const saveLocalLock = ts => { try { ts ? localStorage.setItem(LOCK_KEY, String(ts)) : localStorage.removeItem(LOCK_KEY) } catch { /* ignore */ } }
 
 /* ── Animations (same family as the landing page) ── */
 const styles = `
@@ -70,10 +60,21 @@ export default function LoginPage() {
   const [error,        setError]        = useState('')
   const [errorKey,     setErrorKey]     = useState(0)
   const [attemptsLeft, setAttemptsLeft] = useState(MAX_ATTEMPTS)
-  const [lockedUntil,  setLockedUntil]  = useState(null)
+  const [lockedUntil,  setLockedUntil]  = useState(readLocalLock)
   const [countdown,    setCountdown]    = useState('')
 
   const showError = msg => { setError(msg); setErrorKey(k => k + 1) }
+  const lockUntil = ts => { setLockedUntil(ts); saveLocalLock(ts); setAttemptsLeft(0); setPassword('') }
+
+  // Ask the server if this browser is locked (on load, and again when the timer ends)
+  const checkLock = async () => {
+    try {
+      const d = await apiGet('/api/auth/lock-status.php')
+      if (d?.locked && d.locked_until) lockUntil(d.locked_until * 1000)
+      else { setLockedUntil(null); saveLocalLock(null); setAttemptsLeft(MAX_ATTEMPTS) }
+    } catch { /* keep what we have */ }
+  }
+  useEffect(() => { checkLock() }, [])
 
   // Live countdown timer while locked
   useEffect(() => {
@@ -81,10 +82,9 @@ export default function LoginPage() {
     const tick = () => {
       const diff = lockedUntil - Date.now()
       if (diff <= 0) {
-        setLockedUntil(null)
-        setAttemptsLeft(MAX_ATTEMPTS)
-        setError('')
         setCountdown('')
+        setError('')
+        checkLock()            // make sure the server agrees before unfreezing
         return
       }
       const m = Math.floor(diff / 60000)
@@ -96,29 +96,11 @@ export default function LoginPage() {
     return () => clearInterval(id)
   }, [lockedUntil])
 
-  // Re-check lockout on credential change
-  useEffect(() => {
-    if (!credential.trim()) {
-      setLockedUntil(null)
-      setAttemptsLeft(MAX_ATTEMPTS)
-      setError('')
-      return
-    }
-    const state = getLockoutState(credential)
-    if (state.lockedUntil && Date.now() < state.lockedUntil) {
-      setLockedUntil(state.lockedUntil)
-      setAttemptsLeft(0)
-    } else {
-      setLockedUntil(null)
-      setAttemptsLeft(MAX_ATTEMPTS - (state.attempts || 0))
-      setError('')
-    }
-  }, [credential])
-
   const isLocked = !!(lockedUntil && Date.now() < lockedUntil)
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (isLocked) return
     setError('')
 
     if (!credential.trim() || !password.trim()) {
@@ -126,26 +108,9 @@ export default function LoginPage() {
       return
     }
 
-    const state = getLockoutState(credential)
-    const now   = Date.now()
-
-    if (state.lockedUntil && now < state.lockedUntil) {
-      setLockedUntil(state.lockedUntil)
-      setAttemptsLeft(0)
-      return
-    }
-    if (state.lockedUntil && now >= state.lockedUntil) {
-      clearLockoutState(credential)
-      setLockedUntil(null)
-      setAttemptsLeft(MAX_ATTEMPTS)
-    }
-
     setLoading(true)
     try {
-      // Send this browser's ID so a lock only affects this browser
-      const user = await login(credential.trim(), password, getDeviceId())
-
-      clearLockoutState(credential)
+      const user = await login(credential.trim(), password)
       setAttemptsLeft(MAX_ATTEMPTS)
 
       switch (user.loginRole) {
@@ -163,29 +128,12 @@ export default function LoginPage() {
       if (status === 429) {
         const ts = data.locked_until
           ? data.locked_until * 1000
-          : Date.now() + (data.retry_after ?? LOCKOUT_MS / 1000) * 1000
-        setLockoutState(credential, { attempts: MAX_ATTEMPTS, lockedUntil: ts })
-        setLockedUntil(ts)
-        setAttemptsLeft(0)
-        showError(msg)
+          : Date.now() + (data.retry_after ?? 900) * 1000
+        lockUntil(ts)
       } else if (status === 401) {
-        const fresh    = getLockoutState(credential)
-        const attempts = typeof data.attempts_left === 'number'
-          ? MAX_ATTEMPTS - data.attempts_left
-          : (fresh.attempts || 0) + 1
-        const remaining = MAX_ATTEMPTS - attempts
-
-        if (attempts >= MAX_ATTEMPTS) {
-          const ts = Date.now() + LOCKOUT_MS
-          setLockoutState(credential, { attempts, lockedUntil: ts })
-          setLockedUntil(ts)
-          setAttemptsLeft(0)
-          showError('Too many failed attempts. Sign-in on this browser is paused for 15 minutes.')
-        } else {
-          setLockoutState(credential, { attempts, lockedUntil: null })
-          setAttemptsLeft(remaining)
-          showError('Incorrect email/username or password.')
-        }
+        const left = typeof data.attempts_left === 'number' ? data.attempts_left : Math.max(0, attemptsLeft - 1)
+        setAttemptsLeft(left)
+        showError('Incorrect email/username or password.')
       } else {
         showError(msg)
       }
@@ -338,7 +286,7 @@ export default function LoginPage() {
                     value={credential}
                     onChange={e => setCredential(e.target.value)}
                     placeholder="you@example.com"
-                    disabled={loading}
+                    disabled={loading || isLocked}
                     autoComplete="username"
                     autoFocus
                     className={inputCls}
@@ -355,14 +303,15 @@ export default function LoginPage() {
                     type={showPass ? 'text' : 'password'}
                     value={password}
                     onChange={e => { setPassword(e.target.value); if (error && !isLocked) setError('') }}
-                    placeholder="Enter your password"
-                    disabled={loading}
+                    placeholder={isLocked ? 'Locked' : 'Enter your password'}
+                    disabled={loading || isLocked}
                     autoComplete="current-password"
                     className={`${inputCls} pr-11`}
                   />
                   <button
                     type="button"
                     onClick={() => setShowPass(p => !p)}
+                    disabled={isLocked}
                     aria-label={showPass ? 'Hide password' : 'Show password'}
                     className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-md text-slate-400 hover:text-slate-700 transition-colors"
                   >

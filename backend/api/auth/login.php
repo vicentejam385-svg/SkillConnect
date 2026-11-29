@@ -18,12 +18,15 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 // ══════════════════════════════════════════════════════════════
-// RATE LIMIT — per BROWSER + ACCOUNT (not per IP address)
-// Every browser sends its own random ID (device_id). 5 wrong passwords lock
-// that account on that browser only, for 15 minutes; other browsers/phones
-// can still sign in. Username and email share one counter (key = user:<id>).
-// If a browser sends no ID, the IP address is used as a fallback.
+// RATE LIMIT — per BROWSER (not per IP address alone)
+// The browser is recognized on the server by its details (browser type + version,
+// language and network), so the lock stays after a refresh, in a private /
+// incognito window, or after clearing the browser's data.
+// 5 wrong passwords for an account = THIS BROWSER can't sign in to ANY account
+// for 15 minutes. Other browsers and other phones/computers are not affected.
+// Username and email share one counter (key = user:<id>).
 // Saved in the login_attempts table (sql/12_login_attempts.sql).
+// The login page asks api/auth/lock-status.php on load, so the form stays frozen.
 // ══════════════════════════════════════════════════════════════
 define('MAX_ATTEMPTS',     5);
 define('LOCKOUT_SECONDS',  15 * 60); // 15 minutes
@@ -32,10 +35,10 @@ function rlKey(?array $row, string $credential): string {
     return $row ? 'user:' . $row['id'] : 'typed:' . mb_substr(strtolower(trim($credential)), 0, 180);
 }
 
+require_once __DIR__ . '/../../helpers/browser-lock.php';   // browserFingerprint(), browserLockedUntil()
+
 function rlDevice(array $body): string {
-    $id = (string)($body['device_id'] ?? ($_SERVER['HTTP_X_DEVICE_ID'] ?? ''));
-    if (preg_match('/^[A-Za-z0-9-]{16,64}$/', $id)) return $id;
-    return 'ip-' . md5($_SERVER['REMOTE_ADDR'] ?? 'unknown');   // fallback: no browser ID sent
+    return browserFingerprint();
 }
 
 function rlNow(): DateTime { return new DateTime('now', new DateTimeZone('Asia/Manila')); }
@@ -66,6 +69,11 @@ function rl_clear(PDO $pdo, string $device, string $key): void {
 function rl_check(PDO $pdo, string $device, string $key, string $credential): void {
     $state = rl_get($pdo, $device, $key);
     $now   = time();
+    // The whole browser is frozen while ANY account is locked on it
+    $browserLock = browserLockedUntil($pdo, $device);
+    if ($browserLock && $browserLock > $now && (empty($state['locked_until']) || $state['locked_until'] < $browserLock)) {
+        $state['locked_until'] = $browserLock;
+    }
 
     if (!empty($state['locked_until'])) {
         if ($now < $state['locked_until']) {
@@ -90,7 +98,7 @@ function rl_check(PDO $pdo, string $device, string $key, string $credential): vo
             ]);
             exit;
         }
-        rl_clear($pdo, $device, $key);   // lock is over: start again from 0
+        if (rl_get($pdo, $device, $key)['locked_until']) rl_clear($pdo, $device, $key);   // lock is over: start again from 0
     }
 }
 
@@ -203,6 +211,14 @@ try {
             'status'         => 'failed',
         ]);
 
+        if ($left === 0) {
+            // 5th wrong try: this browser is now locked
+            jsonError('Too many failed attempts. Sign-in on this browser is paused for 15 minutes.', 429, [
+                'attempts_left' => 0,
+                'locked_until'  => time() + LOCKOUT_SECONDS,
+                'retry_after'   => LOCKOUT_SECONDS,
+            ]);
+        }
         jsonError('Invalid credentials. Please try again.', 401, [
             'attempts_left' => $left,
         ]);
