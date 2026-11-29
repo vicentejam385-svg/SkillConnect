@@ -1,9 +1,11 @@
 <?php
 // backend/helpers/sms.php
-// Send one SMS through Semaphore (Philippine numbers only).
+// Send one SMS through httpSMS (an Android phone is the gateway). Philippine numbers only.
 //   smsSend('09171234567', 'Hello') → ['ok' => true] or ['ok' => false, 'error' => '…', 'skipped' => bool]
 // Never throws: a failed SMS must never stop the main action.
-require_once __DIR__ . '/../config/semaphore.php';
+if (is_file(__DIR__ . '/../config/httpsms.php')) {
+    require_once __DIR__ . '/../config/httpsms.php';
+}
 
 /** "+639171234567" / "639171234567" / "09171234567" → "09171234567", or null if it isn't a PH mobile number. */
 function smsNormalizeMobile(?string $mobile): ?string
@@ -16,27 +18,28 @@ function smsNormalizeMobile(?string $mobile): ?string
 
 function smsSend(string $mobile, string $message): array
 {
-    if (!defined('SEMAPHORE_API_KEY') || SEMAPHORE_API_KEY === '') {
-        error_log("[SkillConnect DEV] SMS to {$mobile} skipped (no Semaphore key): {$message}");
-        return ['ok' => false, 'skipped' => true, 'error' => 'SMS is not set up yet (no Semaphore API key).'];
+    if (!defined('HTTPSMS_API_KEY') || HTTPSMS_API_KEY === '' || !defined('HTTPSMS_FROM') || HTTPSMS_FROM === '') {
+        error_log("[SkillConnect DEV] SMS to {$mobile} skipped (httpSMS is not set up): {$message}");
+        return ['ok' => false, 'skipped' => true, 'error' => 'SMS is not set up yet (no httpSMS API key).'];
     }
     $number = smsNormalizeMobile($mobile);
     if (!$number) return ['ok' => false, 'skipped' => true, 'error' => 'Not a valid PH mobile number.'];
 
-    // Semaphore silently drops messages that start with "TEST"
-    if (stripos(ltrim($message), 'test') === 0) $message = 'SkillConnect: ' . $message;
-
-    $fields = ['apikey' => SEMAPHORE_API_KEY, 'number' => $number, 'message' => $message];
-    if (defined('SEMAPHORE_SENDER') && SEMAPHORE_SENDER !== '') $fields['sendername'] = SEMAPHORE_SENDER;
+    $to = '+63' . substr($number, 1);   // 09171234567 -> +639171234567
 
     try {
-        $ch = curl_init('https://api.semaphore.co/api/v4/messages');
+        $ch = curl_init('https://api.httpsms.com/v1/messages/send');
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_POST           => true,
             CURLOPT_TIMEOUT        => 10,
             CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_POSTFIELDS     => http_build_query($fields),
+            CURLOPT_HTTPHEADER     => [
+                'x-api-key: ' . HTTPSMS_API_KEY,
+                'Content-Type: application/json',
+                'Accept: application/json',
+            ],
+            CURLOPT_POSTFIELDS     => json_encode(['from' => HTTPSMS_FROM, 'to' => $to, 'content' => $message]),
         ]);
         $response = curl_exec($ch);
         $http     = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -44,27 +47,17 @@ function smsSend(string $mobile, string $message): array
         curl_close($ch);
 
         $json = json_decode((string)$response, true);
-        // Success = HTTP 2xx and a list of messages, each with a message_id
-        if ($http >= 200 && $http < 300 && is_array($json) && isset($json[0]['message_id'])) {
-            $status = strtolower((string)($json[0]['status'] ?? ''));
-            if ($status === 'failed' || $status === 'refunded') {
-                return ['ok' => false, 'skipped' => false, 'error' => 'Semaphore could not deliver the SMS (' . $status . ').'];
-            }
-            return ['ok' => true, 'message_id' => $json[0]['message_id']];
+        // httpSMS answers 202 (accepted) and the Android phone sends the text a moment later
+        if ($http >= 200 && $http < 300 && is_array($json) && strtolower((string)($json['status'] ?? '')) !== 'error') {
+            return ['ok' => true, 'message_id' => $json['data']['id'] ?? null];
         }
 
-        // Semaphore returns errors as {"field": ["message"]} or a plain string
-        $err = $curlErr ?: '';
-        if (!$err && is_array($json)) {
-            $flat = [];
-            array_walk_recursive($json, function ($v) use (&$flat) { if (is_string($v)) $flat[] = $v; });
-            $err = implode(' ', array_slice($flat, 0, 3));
-        }
+        $err = $curlErr ?: (is_array($json) ? (string)($json['message'] ?? '') : '');
         if (!$err) $err = 'HTTP ' . $http;
         error_log("[SkillConnect] SMS failed. HTTP {$http} | {$err} | response: {$response}");
-        return ['ok' => false, 'skipped' => false, 'error' => mb_substr($err, 0, 250)];
+        return ['ok' => false, 'skipped' => false, 'error' => substr($err, 0, 250)];
     } catch (Throwable $e) {
         error_log('[SkillConnect] SMS error: ' . $e->getMessage());
-        return ['ok' => false, 'skipped' => false, 'error' => 'Could not reach Semaphore.'];
+        return ['ok' => false, 'skipped' => false, 'error' => 'Could not reach the SMS gateway.'];
     }
 }
