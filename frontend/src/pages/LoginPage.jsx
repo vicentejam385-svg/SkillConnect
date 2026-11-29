@@ -66,12 +66,9 @@ export default function LoginPage() {
   const showError = msg => { setError(msg); setErrorKey(k => k + 1) }
 
   // Signed out because the account was signed in on another device (shown once)
-  // or because the account was opened in a newer tab of this browser
+  // (a newer tab of the same browser shows no message)
   const [replaced] = useState(() => {
-    try {
-      if (sessionStorage.getItem('sc_tab_reason') === 'other_tab') return 'tab'
-      return localStorage.getItem(SIGNOUT_REASON_KEY) === 'session_replaced' ? 'device' : null
-    } catch { return null }
+    try { return localStorage.getItem(SIGNOUT_REASON_KEY) === 'session_replaced' ? 'device' : null } catch { return null }
   })
   useEffect(() => { try { localStorage.removeItem(SIGNOUT_REASON_KEY); sessionStorage.removeItem('sc_tab_reason') } catch { /* ignore */ } }, [])
   const lockUntil = ts => { setLockedUntil(ts); saveLocalLock(ts); setAttemptsLeft(0); setPassword('') }
@@ -263,9 +260,7 @@ export default function LoginPage() {
                 <div className="min-w-0">
                   <p className="font-medium">You were signed out</p>
                   <p className="text-xs mt-0.5 text-sky-800/90">
-                    {replaced === 'tab'
-                      ? 'Your account was opened in another tab. You can keep using it there, or sign in again here.'
-                      : "Your account was signed in on another device. If this wasn't you, sign in and change your password right away."}
+                    Your account was signed in on another device. If this wasn't you, sign in and change your password right away.
                   </p>
                 </div>
               </div>
