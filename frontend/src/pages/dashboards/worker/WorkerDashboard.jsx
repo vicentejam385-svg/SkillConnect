@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react'
 import { Routes, Route, Navigate, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
-import DashboardLayout from '../../../components/DashboardLayout'
 import { AdminRoutes } from '../admin/AdminDashboard'
 import { Sidebar, TopBar } from '../admin/AdminNavbar'
 import { useAuth } from '../../../context/AuthContext'
@@ -27,7 +26,12 @@ const NAV_ITEMS = [
   { path: '/worker/job-orders', label: 'Job Orders',   icon: ClipboardList   },
   { path: '/worker/schedules',  label: 'Schedule',     icon: Calendar        },
   { path: '/worker/inbox',      label: 'Inbox',        icon: Inbox           },
+  { path: '/worker/profile',    label: 'My profile',   icon: User, hidden: true },
 ]
+
+// Bell lists: a worker sees their own updates; a worker with admin access also sees the admin ones
+const WORKER_BELL = '/api/notifications/worker.php'
+const MERGED_BELL = ['/api/notifications/list.php', '/api/notifications/worker.php']
 
 // Worker with admin access: one menu. Pages that exist on both sides
 // (Dashboard, Job Orders, Schedule) are one page with two tabs.
@@ -56,8 +60,8 @@ const scrollbarStyle = `
   .custom-scroll::-webkit-scrollbar-thumb:hover { background: #6ee7b7; }
 `
 
-// ── Sidebar layout (worker with admin access) ──────────────────
-function WorkerAdminLayout({ items, children }) {
+// ── Sidebar layout (same as Admin / Super Admin) ───────────────
+function WorkerAdminLayout({ items, children, roleLabel = 'Worker · Admin', bell = MERGED_BELL }) {
   const [collapsed,  setCollapsed]  = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const location = useLocation()
@@ -70,7 +74,7 @@ function WorkerAdminLayout({ items, children }) {
         mobileOpen={mobileOpen} onMobileClose={() => setMobileOpen(false)} />
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
         <TopBar items={items} rootLabel="SkillConnect" onMenuToggle={() => setMobileOpen(p => !p)}
-          userMenu={{ roleLabel: 'Worker · Admin', profilePath: '/worker/profile', hideSwitch: true }} />
+          userMenu={{ roleLabel, profilePath: '/worker/profile', hideSwitch: true }} bellEndpoint={bell} />
         <main className="flex-1 overflow-y-auto custom-scroll p-4 lg:p-6">
           {children}
         </main>
@@ -221,10 +225,10 @@ export default function WorkerDashboard() {
     <OnboardingNotification onDismiss={handleDismiss} onGoToProfile={handleGoToProfile} />
   )
 
-  // ── Worker only: same top menu as before ──
+  // ── Worker only: same sidebar as Admin / Super Admin ──
   if (!user?.has_admin_access) {
     return (
-      <DashboardLayout navItems={navItems} title="Worker">
+      <WorkerAdminLayout items={navItems} roleLabel="Worker" bell={WORKER_BELL}>
         {onboarding}
         <Routes>
           <Route path="dashboard"  element={<WorkerHome />}  />
@@ -234,7 +238,7 @@ export default function WorkerDashboard() {
           <Route path="profile"    element={<MyProfile />}   />
           <Route path="*"          element={<WorkerHome />}  />
         </Routes>
-      </DashboardLayout>
+      </WorkerAdminLayout>
     )
   }
 

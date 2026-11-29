@@ -7,6 +7,7 @@ import {
   PanelLeftClose, PanelLeftOpen, X, ArrowLeftRight, User,
   Bell, FileText, ThumbsUp, XCircle, CheckCircle2, UserX, Hammer,
   Camera, CalendarCheck, CalendarClock as CalendarAsk, BadgeCheck as Done,
+  Mail, Briefcase as JobIcon, AlertTriangle, ShieldAlert, CalendarX,
 } from 'lucide-react'
 import { useAuth } from '../../../context/AuthContext'
 import { apiGet, apiPost } from '../../../utils/api'
@@ -325,6 +326,18 @@ const NOTIF_TYPES = {
   c_job_complete:  { icon: Done,          cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
   c_visit_answer:  { icon: CalendarAsk,   cls: 'bg-amber-50 text-amber-600 ring-amber-100' },
   c_visit_set:     { icon: CalendarCheck, cls: 'bg-cyan-50 text-cyan-600 ring-cyan-100' },
+  // Worker bell
+  w_offer:           { icon: JobIcon,       cls: 'bg-sky-50 text-sky-600 ring-sky-100' },
+  w_assigned:        { icon: HardHat,       cls: 'bg-violet-50 text-violet-600 ring-violet-100' },
+  w_visit:           { icon: CalendarClock, cls: 'bg-cyan-50 text-cyan-600 ring-cyan-100' },
+  w_update:          { icon: Mail,          cls: 'bg-slate-50 text-slate-500 ring-slate-200' },
+  w_visit_answer:    { icon: CalendarAsk,   cls: 'bg-amber-50 text-amber-600 ring-amber-100' },
+  w_resched_ok:      { icon: CalendarCheck, cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
+  w_resched_no:      { icon: CalendarX,     cls: 'bg-red-50 text-red-600 ring-red-100' },
+  w_job_done:        { icon: Done,          cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
+  w_job_issue:       { icon: AlertTriangle, cls: 'bg-amber-50 text-amber-600 ring-amber-100' },
+  w_license_soon:    { icon: ShieldAlert,   cls: 'bg-amber-50 text-amber-600 ring-amber-100' },
+  w_license_expired: { icon: ShieldAlert,   cls: 'bg-red-50 text-red-600 ring-red-100' },
 }
 const parsePH = s => (s ? new Date(String(s).replace(' ', 'T') + '+08:00') : null)
 function agoShort(d) {
@@ -347,8 +360,11 @@ function NotificationBell({ endpoint = '/api/notifications/list.php' } = {}) {
 
   const load = async () => {
     try {
-      const d = await apiGet(endpoint)
-      if (d?.success) setItems(d.notifications || [])
+      // One endpoint, or several (worker with admin access sees both bells in one list)
+      const list = Array.isArray(endpoint) ? endpoint : [endpoint]
+      const res  = await Promise.all(list.map(u => apiGet(u).catch(() => null)))
+      const all  = res.filter(d => d?.success).flatMap(d => d.notifications || [])
+      if (res.some(d => d?.success)) setItems(all.sort((a, b) => String(b.at).localeCompare(String(a.at))))
     } catch { /* bell just stays as it was */ }
     setLoaded(true)
   }
