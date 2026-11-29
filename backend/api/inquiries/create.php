@@ -1,5 +1,5 @@
 <?php
-// backend/api/inquiries/create.php   *** TEST VERSION (has "dup_check" in the response) ***
+// backend/api/inquiries/create.php
 // Inquiries sent by the customer (website or customer account) need an email and a mobile number:
 // the customer gets a "we received your inquiry" SMS and an email with Yes, proceed / No, cancel buttons.
 //
@@ -152,20 +152,23 @@ function dupJson(int $code, array $body): void {
 }
 
 $duplicateOf = null;
-$dupCheck    = 'not run';   // TEMPORARY: shown in the response so we can see what the check did
-$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);   // make a failing query show its error
 try {
     $openSql = "SELECT id, inquiry_code, reason, first_name, last_name, email, mobile
                 FROM inquiries
                 WHERE status_id NOT IN (9, 10)";
     $match   = null; $matchBy = null;
 
-    // Same email or same mobile
-    if ($email !== '' || $mobile10 !== '') {
-        $st = $pdo->prepare($openSql . " AND ((? <> '' AND LOWER(TRIM(email)) = ?)
-                                           OR (? <> '' AND RIGHT(REPLACE(REPLACE(REPLACE(mobile, ' ', ''), '-', ''), '+', ''), 10) = ?))
-                                     ORDER BY id DESC LIMIT 1");
-        $st->execute([$email, $email, $mobile10, $mobile10]);
+    // Same email or same mobile.
+    // The "is it empty" checks are done here in PHP, not in SQL: comparing a value with '' in SQL
+    // fails on the live server ("Illegal mix of collations").
+    $contactConds = []; $contactArgs = [];
+    if ($email !== '')    { $contactConds[] = "LOWER(TRIM(email)) = ?"; $contactArgs[] = $email; }
+    if ($mobile10 !== '') { $contactConds[] = "RIGHT(REPLACE(REPLACE(REPLACE(mobile, ' ', ''), '-', ''), '+', ''), 10) = ?"; $contactArgs[] = $mobile10; }
+    $contactWhere = $contactConds ? '(' . implode(' OR ', $contactConds) . ')' : '';
+
+    if ($contactWhere) {
+        $st = $pdo->prepare($openSql . " AND $contactWhere ORDER BY id DESC LIMIT 1");
+        $st->execute($contactArgs);
         if ($r = $st->fetch(PDO::FETCH_ASSOC)) { $match = $r; $matchBy = 'contact'; }
     }
     // Same first + last name
@@ -185,8 +188,6 @@ try {
         'by'     => $matchBy,
     ] : null;
 
-    $dupCheck = 'ran: customerSent=' . ($customerSent ? 'yes' : 'no') . ', signedIn=' . ($linkedUserId ? 'yes' : 'no')
-              . ', admin=' . ($adminTok ? 'yes' : 'no') . ', match=' . ($matchBy ?: 'none');
     if ($customerSent && $linkedUserId) {
         // Signed-in customer: several inquiries are allowed, no check
     } elseif ($customerSent) {
@@ -200,13 +201,9 @@ try {
             ]);
         }
         // Email or mobile already used by a customer account -> sign in first
-        if ($email !== '' || $mobile10 !== '') {
-            $st = $pdo->prepare("SELECT id FROM users
-                                 WHERE type = 'client'
-                                   AND ((? <> '' AND LOWER(TRIM(email)) = ?)
-                                     OR (? <> '' AND RIGHT(REPLACE(REPLACE(REPLACE(mobile, ' ', ''), '-', ''), '+', ''), 10) = ?))
-                                 LIMIT 1");
-            $st->execute([$email, $email, $mobile10, $mobile10]);
+        if ($contactWhere) {
+            $st = $pdo->prepare("SELECT id FROM users WHERE type = 'client' AND $contactWhere LIMIT 1");
+            $st->execute($contactArgs);
             if ($st->fetchColumn()) {
                 dupJson(409, [
                     'code'  => 'has_account',
@@ -228,7 +225,6 @@ try {
         $duplicateOf = (int)$match['id'];
     }
 } catch (Throwable $e) {
-    $dupCheck = 'error: ' . $e->getMessage();
     error_log('Inquiry duplicate check failed: ' . $e->getMessage());   // never block because of the check itself
 }
 
@@ -305,7 +301,6 @@ try {
             : 'Inquiry submitted successfully.',
         'inquiry' => $inquiry,
         'notify'  => $notify,
-        'dup_check' => $dupCheck,   // TEMPORARY
     ]);
 
 } catch (PDOException $e) {
