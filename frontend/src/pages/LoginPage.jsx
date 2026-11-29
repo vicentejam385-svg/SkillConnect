@@ -66,10 +66,14 @@ export default function LoginPage() {
   const showError = msg => { setError(msg); setErrorKey(k => k + 1) }
 
   // Signed out because the account was signed in on another device (shown once)
+  // or because the account was opened in a newer tab of this browser
   const [replaced] = useState(() => {
-    try { return localStorage.getItem(SIGNOUT_REASON_KEY) === 'session_replaced' } catch { return false }
+    try {
+      if (sessionStorage.getItem('sc_tab_reason') === 'other_tab') return 'tab'
+      return localStorage.getItem(SIGNOUT_REASON_KEY) === 'session_replaced' ? 'device' : null
+    } catch { return null }
   })
-  useEffect(() => { try { localStorage.removeItem(SIGNOUT_REASON_KEY) } catch { /* ignore */ } }, [])
+  useEffect(() => { try { localStorage.removeItem(SIGNOUT_REASON_KEY); sessionStorage.removeItem('sc_tab_reason') } catch { /* ignore */ } }, [])
   const lockUntil = ts => { setLockedUntil(ts); saveLocalLock(ts); setAttemptsLeft(0); setPassword('') }
 
   // Ask the server if this browser is locked (on load, and again when the timer ends)
@@ -258,7 +262,11 @@ export default function LoginPage() {
                 <MonitorSmartphone size={16} {...ICON} className="flex-shrink-0 mt-0.5 text-sky-600" />
                 <div className="min-w-0">
                   <p className="font-medium">You were signed out</p>
-                  <p className="text-xs mt-0.5 text-sky-800/90">Your account was signed in on another device. If this wasn't you, sign in and change your password right away.</p>
+                  <p className="text-xs mt-0.5 text-sky-800/90">
+                    {replaced === 'tab'
+                      ? 'Your account was opened in another tab. You can keep using it there, or sign in again here.'
+                      : "Your account was signed in on another device. If this wasn't you, sign in and change your password right away."}
+                  </p>
                 </div>
               </div>
             )}

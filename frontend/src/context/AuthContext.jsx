@@ -5,13 +5,26 @@ import { apiGet, apiPost, BASE_URL } from '../utils/api'
 const AuthContext = createContext(null)
 const SESSION_CHECK_MS = 5000    // how often to check that this is still the active sign-in (5 seconds)
 
+// ── One tab at a time ──────────────────────────────────────────
+// The newest tab with the account open is the active one. An older tab is sent to
+// the login page right away (that tab only; the newest tab keeps working).
+const TAB_ID  = Math.random().toString(36).slice(2) + Date.now().toString(36)
+const TAB_KEY = 'sc_active_tab'
+const TAB_OUT = 'sc_tab_signed_out'   // sessionStorage (this tab only)
+export const TAB_REASON_KEY = 'sc_tab_reason'
+const tabSignedOut = () => { try { return sessionStorage.getItem(TAB_OUT) === '1' } catch { return false } }
+function claimTab() {
+  try { localStorage.setItem(TAB_KEY, JSON.stringify({ id: TAB_ID, at: Date.now() })) } catch { /* ignore */ }
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser]       = useState(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     const stored = localStorage.getItem('sc_user')
-    if (stored) {
+    // This tab was signed out because the account was opened in a newer tab
+    if (stored && !tabSignedOut()) {
       try {
         const parsed = JSON.parse(stored)
         setUser(parsed)
@@ -51,6 +64,27 @@ export function AuthProvider({ children }) {
       .catch(() => {})
   }, [user?.id, user?.loginRole, user?.profile_photo])
 
+  // One tab at a time: this tab takes over when it opens; an older tab goes to the login page
+  useEffect(() => {
+    if (!user?.token) return
+    claimTab()
+    const onStorage = e => {
+      if (e.key === TAB_KEY && e.newValue) {
+        try {
+          if (JSON.parse(e.newValue).id !== TAB_ID) {
+            try { sessionStorage.setItem(TAB_OUT, '1'); sessionStorage.setItem(TAB_REASON_KEY, 'other_tab') } catch { /* ignore */ }
+            setUser(null)
+            window.location.replace('/login')
+          }
+        } catch { /* ignore */ }
+      }
+      // Signed out in another tab → signed out here too
+      if (e.key === 'sc_user' && !e.newValue) setUser(null)
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [user?.token])
+
   // One active sign-in per account: check every 5 seconds (and when the tab is opened again).
   // If the account was signed in on another device, the server answers "session_replaced"
   // and utils/api.js signs this device out and opens the login page.
@@ -88,6 +122,7 @@ export function AuthProvider({ children }) {
     }
 
     localStorage.setItem('sc_user', JSON.stringify(userData))
+    try { sessionStorage.removeItem(TAB_OUT) } catch { /* ignore */ }   // this tab is active again
     setUser(userData)
 
     return userData
