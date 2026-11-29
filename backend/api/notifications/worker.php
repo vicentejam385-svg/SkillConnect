@@ -41,12 +41,12 @@ try {
         exit;
     }
 
-    // 1. Inbox messages (already written in plain words by the system)
+    // 1. Every Inbox message (job offers, assignments, visit updates), written in plain words by the system
     $st = $pdo->prepare(
         "SELECT wi.id, wi.type, wi.title, wi.body, wi.created_at, wi.read_at, wi.response, jo.job_order_code
          FROM worker_inbox wi
          LEFT JOIN job_orders jo ON jo.id = wi.job_order_id
-         WHERE wi.user_id = ? AND wi.created_at >= ?"
+         WHERE wi.user_id = ? AND (wi.created_at >= ? OR wi.read_at IS NULL)"
     );
     $st->execute([$userId, $since]);
     foreach ($st as $r) {

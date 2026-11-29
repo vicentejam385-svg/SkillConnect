@@ -374,7 +374,8 @@ function NotificationBell({ endpoint = '/api/notifications/list.php' } = {}) {
     const t = setInterval(() => { if (!document.hidden) load() }, 60000)
     const onVis = () => { if (!document.hidden) load() }
     document.addEventListener('visibilitychange', onVis)
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis) }
+    window.addEventListener('sc-inbox-changed', load)   // a message was read / answered in the Inbox
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('sc-inbox-changed', load) }
   }, [])
 
   useEffect(() => {
@@ -400,16 +401,27 @@ function NotificationBell({ endpoint = '/api/notifications/list.php' } = {}) {
   const unread = items.filter(n => !n.read)
   const shown = tab === 'unread' ? unread : items
 
+  const hasInbox = items.some(n => n.key.startsWith('w-inbox:')) || [].concat(endpoint).some(u => u.includes('worker.php'))
   const markRead = async keys => {
     if (!keys.length) return
     setItems(list => list.map(n => keys.includes(n.key) ? { ...n, read: true } : n))
     try { await apiPost('/api/notifications/read.php', { keys }) } catch { /* will show unread again on next check */ }
+    // Inbox messages: mark them read in the Inbox too, and update the Inbox badge
+    const inboxIds = keys.filter(k => k.startsWith('w-inbox:')).map(k => Number(k.split(':')[1]))
+    if (inboxIds.length) {
+      try {
+        if (inboxIds.length > 1) await apiPost('/api/inbox/read.php', { all: true })
+        else await apiPost('/api/inbox/read.php', { id: inboxIds[0] })
+      } catch { /* the Inbox will still show it as new */ }
+      window.dispatchEvent(new Event('sc-inbox-changed'))
+    }
   }
   const openItem = n => {
     markRead([n.key]); setOpen(false)
     // Open the exact inquiry / job order, not just the page
     const state = n.target_id
-      ? (n.link.endsWith('/inquiries') ? { openInquiryId: n.target_id } : { openJobOrderId: n.target_id })
+      ? (n.link.endsWith('/inquiries') ? { openInquiryId: n.target_id }
+        : n.link.endsWith('/inbox') ? { openInboxId: n.target_id } : { openJobOrderId: n.target_id })
       : undefined
     navigate(n.link, { state })
   }
@@ -471,6 +483,12 @@ function NotificationBell({ endpoint = '/api/notifications/list.php' } = {}) {
               )
             })}
           </ul>
+          {hasInbox && (
+            <button onClick={() => { setOpen(false); navigate('/worker/inbox') }}
+              className="w-full flex items-center justify-center gap-1.5 h-10 border-t border-slate-100 text-[13px] font-medium text-emerald-700 hover:bg-emerald-50/60 transition-colors">
+              <Inbox size={14} {...ICON} />View all in Inbox
+            </button>
+          )}
         </div>,
         document.body
       )}

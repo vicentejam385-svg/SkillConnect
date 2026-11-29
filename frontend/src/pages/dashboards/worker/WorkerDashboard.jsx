@@ -25,7 +25,8 @@ const NAV_ITEMS = [
   { path: '/worker/dashboard',  label: 'Dashboard',    icon: LayoutDashboard },
   { path: '/worker/job-orders', label: 'Job Orders',   icon: ClipboardList   },
   { path: '/worker/schedules',  label: 'Schedule',     icon: Calendar        },
-  { path: '/worker/inbox',      label: 'Inbox',        icon: Inbox           },
+  // Inbox is not in the menu: it opens from the bell ("View all in Inbox")
+  { path: '/worker/inbox',      label: 'Inbox',        icon: Inbox, hidden: true },
   { path: '/worker/profile',    label: 'My profile',   icon: User, hidden: true },
 ]
 
@@ -41,7 +42,7 @@ const MERGED_NAV_ITEMS = [
   { path: '/worker/admin/inquiries', label: 'Inquiries',     icon: Inbox           },
   { path: '/worker/job-orders',      label: 'Job Orders',    icon: Briefcase       },
   { path: '/worker/schedules',       label: 'Schedule',      icon: CalendarClock   },
-  { path: '/worker/inbox',           label: 'Inbox',         icon: Mail            },
+  { path: '/worker/inbox',           label: 'Inbox',         icon: Mail, hidden: true }, // opens from the bell
   { type: 'section', label: 'People' },
   { path: '/worker/admin/contacts',  label: 'Contacts',      icon: Contact         },
   { path: '/worker/admin/workers',   label: 'Workers',       icon: HardHat         },
