@@ -2,6 +2,13 @@
 // backend/api/inquiries/create.php
 // Inquiries sent by the customer (website or customer account) need an email and a mobile number:
 // the customer gets a "we received your inquiry" SMS and an email with Yes, proceed / No, cancel buttons.
+//
+// One open inquiry per person (open = not Won / Lost):
+//   - Customer (landing page / My inquiries): same email OR same mobile as an open inquiry -> blocked,
+//     nothing saved, no email / SMS. Email or mobile of an existing customer account (not signed in) ->
+//     "please sign in". Same first + last name only -> saved, marked "possible duplicate".
+//   - Admin: any match (email, mobile or name) -> warning first (409 possible_duplicate);
+//     the admin can send again with confirm_duplicate = true to save it anyway (marked "possible duplicate").
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
 require_once __DIR__ . '/../../config/db.php';
@@ -128,13 +135,102 @@ if (!empty($data['email']) && !preg_match($emailRegex, $data['email'])) {
     exit;
 }
 
+// ── 3. One open inquiry per person ────────────────────────────────────────────
+$email   = strtolower(trim((string)($data['email'] ?? '')));
+$mobile  = trim((string)($data['mobile'] ?? ''));
+$mobile10 = strlen(preg_replace('/\D/', '', $mobile)) >= 10 ? substr(preg_replace('/\D/', '', $mobile), -10) : '';
+// First word of the first name (the admin form adds the middle initial, e.g. "Juan A.")
+$first1  = strtolower(strtok(trim($data['first_name']), ' ') ?: '');
+$last    = strtolower(trim($data['last_name']));
+$lastKey = strtolower(preg_replace('/\s+(jr|sr|ii|iii|iv)\.?$/i', '', $last));
+
+function dupJson(int $code, array $body): never {
+    http_response_code($code);
+    echo json_encode(array_merge(['success' => false], $body));
+    exit;
+}
+
+$duplicateOf = null;
+try {
+    $openSql = "SELECT id, inquiry_code, reason, first_name, last_name, email, mobile
+                FROM inquiries
+                WHERE status_id NOT IN (9, 10)";
+    $match   = null; $matchBy = null;
+
+    // Same email or same mobile
+    if ($email !== '' || $mobile10 !== '') {
+        $st = $pdo->prepare($openSql . " AND ((? <> '' AND LOWER(TRIM(email)) = ?)
+                                           OR (? <> '' AND RIGHT(REPLACE(REPLACE(REPLACE(mobile, ' ', ''), '-', ''), '+', ''), 10) = ?))
+                                     ORDER BY id DESC LIMIT 1");
+        $st->execute([$email, $email, $mobile10, $mobile10]);
+        if ($r = $st->fetch(PDO::FETCH_ASSOC)) { $match = $r; $matchBy = 'contact'; }
+    }
+    // Same first + last name
+    if (!$match && $first1 !== '' && $lastKey !== '') {
+        $st = $pdo->prepare($openSql . " AND LOWER(SUBSTRING_INDEX(TRIM(first_name), ' ', 1)) = ?
+                                       AND LOWER(TRIM(last_name)) IN (?, ?)
+                                     ORDER BY id DESC LIMIT 1");
+        $st->execute([$first1, $last, $lastKey]);
+        if ($r = $st->fetch(PDO::FETCH_ASSOC)) { $match = $r; $matchBy = 'name'; }
+    }
+
+    $info = $match ? [
+        'id'     => (int)$match['id'],
+        'code'   => $match['inquiry_code'],
+        'name'   => trim($match['first_name'] . ' ' . $match['last_name']),
+        'reason' => $match['reason'],
+        'by'     => $matchBy,
+    ] : null;
+
+    if ($customerSent) {
+        // Same email or mobile as an open inquiry -> blocked (nothing saved, nothing sent)
+        if ($match && $matchBy === 'contact') {
+            dupJson(409, [
+                'code'  => 'open_inquiry',
+                'error' => "You already have an inquiry in progress ({$match['inquiry_code']} – {$match['reason']}). "
+                         . "We'll contact you soon, so there's no need to send another one.",
+                'duplicate' => ['code' => $match['inquiry_code'], 'reason' => $match['reason']],
+            ]);
+        }
+        // Email or mobile already used by a customer account -> sign in first
+        if (!$linkedUserId && ($email !== '' || $mobile10 !== '')) {
+            $st = $pdo->prepare("SELECT id FROM users
+                                 WHERE type = 'client'
+                                   AND ((? <> '' AND LOWER(TRIM(email)) = ?)
+                                     OR (? <> '' AND RIGHT(REPLACE(REPLACE(REPLACE(mobile, ' ', ''), '-', ''), '+', ''), 10) = ?))
+                                 LIMIT 1");
+            $st->execute([$email, $email, $mobile10, $mobile10]);
+            if ($st->fetchColumn()) {
+                dupJson(409, [
+                    'code'  => 'has_account',
+                    'error' => 'You already have a SkillConnect account. Please sign in to send a new inquiry.',
+                ]);
+            }
+        }
+        // Same name only -> accepted, marked as a possible duplicate for the admin
+        if ($match && $matchBy === 'name') $duplicateOf = (int)$match['id'];
+    } elseif ($match) {
+        // Admin: warn first, save only after confirming
+        if (empty($data['confirm_duplicate'])) {
+            dupJson(409, [
+                'code'      => 'possible_duplicate',
+                'error'     => "{$info['name']} already has {$info['code']} open ({$info['reason']}).",
+                'duplicate' => $info,
+            ]);
+        }
+        $duplicateOf = (int)$match['id'];
+    }
+} catch (PDOException $e) {
+    error_log('Inquiry duplicate check failed: ' . $e->getMessage());   // never block because of the check itself
+}
+
 // ── Insert (inquiry_code is set automatically by the database trigger) ───────
 try {
     $stmt = $pdo->prepare("
         INSERT INTO inquiries
-            (user_id, first_name, middle_name, last_name, email, address, phone, mobile, description, reason, status_id, source)
+            (user_id, first_name, middle_name, last_name, email, address, phone, mobile, description, reason, status_id, source, duplicate_of)
         VALUES
-            (:user_id, :first_name, :middle_name, :last_name, :email, :address, :phone, :mobile, :description, :reason, :status_id, :source)
+            (:user_id, :first_name, :middle_name, :last_name, :email, :address, :phone, :mobile, :description, :reason, :status_id, :source, :duplicate_of)
     ");
 
     $stmt->execute([
@@ -150,6 +246,7 @@ try {
         ':status_id'   => resolveStatus($pdo, $data['status_id'] ?? null, 'inquiry', 8), // 8 = New
         ':user_id'     => $linkedUserId,
         ':source'      => $source,
+        ':duplicate_of'=> $duplicateOf,
     ]);
 
     $inqId = (int)$pdo->lastInsertId();
@@ -170,7 +267,8 @@ try {
         'action'        => 'CREATE',
         'module'        => 'Inquiries',
         'description'   => ($source === 'walk_in' ? 'Added a walk-in inquiry for ' . $who : 'Submitted a new inquiry')
-                           . ' (' . trim($data['reason']) . ')',
+                           . ' (' . trim($data['reason']) . ')'
+                           . ($duplicateOf ? ' — possible duplicate of inquiry #' . $duplicateOf : ''),
         'target_type'   => 'inquiry',
         'target_id'     => $inqId,
         'target_label'  => $inquiry['inquiry_code'] ?? ('Inquiry #' . $inqId),

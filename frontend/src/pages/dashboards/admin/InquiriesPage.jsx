@@ -5,7 +5,7 @@ import {
   Plus, Search, Eye, X, CheckCircle2, AlertCircle, XCircle, Inbox, Trophy,
   ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown,
   Mail, Smartphone, MapPin, Copy, Check, Loader2, MessageSquareText,
-  Info, MoreHorizontal, ArrowUp, ArrowDown, ArrowUpDown, Send, RefreshCw, CheckCircle, Store, ThumbsUp, Ban, Hourglass, MessageSquare,
+  Info, MoreHorizontal, ArrowUp, ArrowDown, ArrowUpDown, Send, RefreshCw, CheckCircle, Store, ThumbsUp, Ban, Hourglass, MessageSquare, CopyCheck, AlertTriangle,
 } from 'lucide-react'
 import { apiGet, apiPost, apiPut } from '../../../utils/api'
 import { createPortal } from 'react-dom'
@@ -127,6 +127,15 @@ function AnswerBadge({ inquiry, quietWhenNone = false }) {
   }
   if (quietWhenNone || inquiry.status !== 'New' || inquiry.email_status !== 'sent') return null
   return <span className="inline-flex items-center gap-1 h-5 px-1.5 rounded text-[11px] font-medium ring-1 ring-inset bg-slate-50 text-slate-500 ring-slate-200 whitespace-nowrap"><Hourglass size={11} {...ICON} />No answer yet</span>
+}
+
+// Saved while the same person already had an open inquiry (same name, or the admin chose "Save anyway")
+function DuplicateBadge({ inquiry, codeOf }) {
+  if (!inquiry.duplicate_of) return null
+  const other = codeOf?.(inquiry.duplicate_of)
+  return <span title={other ? `Possible duplicate of ${other}` : 'Possible duplicate'}
+    className="inline-flex items-center gap-1 h-5 px-1.5 rounded text-[11px] font-medium ring-1 ring-inset bg-amber-50 text-amber-700 ring-amber-200 whitespace-nowrap">
+    <CopyCheck size={11} {...ICON} />Possible duplicate</span>
 }
 
 const SEND_LABEL = {
@@ -313,7 +322,7 @@ function Chip({ children, onRemove }) {
 
 // ── Inquiry details modal ────────────────────────────────────────
 /* Simple read-only details. Won / Lost are done from the table. */
-function InquiryDetails({ inquiry, onClose }) {
+function InquiryDetails({ inquiry, onClose, codeOf }) {
   useEscapeAndLock(onClose)
   const created = parseDT(inquiry.created_at)
   const answer = inquiry.source === 'walk_in' ? null
@@ -329,6 +338,7 @@ function InquiryDetails({ inquiry, onClose }) {
     ['Project address', inquiry.address],
     ['Received',        `${fmtDate(created)} (${timeAgo(created)})`],
     ...(answer ? [['Customer answer', answer]] : []),
+    ...(inquiry.duplicate_of ? [['Possible duplicate of', codeOf?.(inquiry.duplicate_of) || `Inquiry #${inquiry.duplicate_of}`]] : []),
   ]
   return createPortal(
     <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
@@ -352,6 +362,35 @@ function InquiryDetails({ inquiry, onClose }) {
         </dl>
         <div className="px-5 py-3.5 border-t border-slate-100 flex justify-end flex-shrink-0">
           <button onClick={onClose} className={btnSecondary}>Close</button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}
+
+/* Admin: the same person already has an open inquiry -> confirm before saving */
+function DuplicateWarning({ dup, busy, onCancel, onConfirm }) {
+  useEscapeAndLock(onCancel)
+  const why = dup.by === 'name' ? 'same name' : 'same email or mobile number'
+  return createPortal(
+    <div className="fixed inset-0 z-[1001] flex items-center justify-center p-4">
+      <div className="sc-fade absolute inset-0 bg-slate-900/30 backdrop-blur-[1px]" onClick={onCancel} />
+      <div role="alertdialog" aria-modal="true" aria-labelledby="inq-dup-title"
+        className="sc-pop relative w-full max-w-sm bg-white rounded-2xl shadow-2xl ring-1 ring-slate-900/5 p-6">
+        <span className="w-11 h-11 rounded-full flex items-center justify-center bg-amber-50 text-amber-600"><AlertTriangle size={20} {...ICON} /></span>
+        <h3 id="inq-dup-title" className="mt-4 text-base font-semibold text-slate-900">Possible duplicate</h3>
+        <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
+          <span className="font-medium text-slate-900">{dup.name}</span> already has <span className="font-medium text-slate-900">{dup.code}</span> open
+          {dup.reason ? <> for “{dup.reason}”</> : null} ({why}).
+        </p>
+        <p className="mt-2 text-sm text-slate-500">Save this one anyway? It will be marked “Possible duplicate”.</p>
+        <div className="mt-5 flex gap-2">
+          <button onClick={onCancel} disabled={busy} className={`${btnSecondary} flex-1`}>Cancel</button>
+          <button onClick={onConfirm} disabled={busy} className={`${btnPrimary} flex-1`}>
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle size={16} {...ICON} />}
+            {busy ? 'Saving…' : 'Save anyway'}
+          </button>
         </div>
       </div>
     </div>,
@@ -529,7 +568,9 @@ export default function InquiriesPage() {
   const [errors,       setErrors]       = useState({})
   const [saving,       setSaving]       = useState(false)
   const [services,     setServices]     = useState(REASONS)
+  const [dupWarn,      setDupWarn]      = useState(null)   // possible duplicate found while saving
 
+  const codeOf = useCallback(id => inquiries.find(x => String(x.id) === String(id))?.inquiry_code, [inquiries])
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3500) }
   const f = (key, val) => { setForm(p => ({ ...p, [key]: val })); setErrors(e => ({ ...e, [key]: undefined })) }
 
@@ -631,7 +672,7 @@ export default function InquiriesPage() {
     return e
   }
 
-  const handleCreate = async () => {
+  const handleCreate = async (confirmDuplicate = false) => {
     if (saving) return
     const errs = validate()
     if (Object.keys(errs).length) {
@@ -654,10 +695,13 @@ export default function InquiriesPage() {
     try {
       const res = await fetch('https://saddlebrown-swan-877763.hostingersite.com/backend/api/inquiries/create.php', {
         method: 'POST', headers: authHeaders(),
-        body: JSON.stringify({ ...form, first_name: firstFull, last_name: lastFull, address }),
+        body: JSON.stringify({ ...form, first_name: firstFull, last_name: lastFull, address, confirm_duplicate: confirmDuplicate || undefined }),
       })
       const data = await res.json()
+      // Same person already has an open inquiry: ask first
+      if (!data.success && data.code === 'possible_duplicate') { setDupWarn(data.duplicate); return }
       if (!data.success) throw new Error(data.error)
+      setDupWarn(null)
       showToast(form.source === 'walk_in' ? 'Walk-in inquiry saved' : 'Inquiry saved')
       setShowForm(false)
       setForm(EMPTY_FORM)
@@ -874,6 +918,7 @@ export default function InquiriesPage() {
                       <p className="text-sm font-medium text-slate-900 truncate">{inq.full_name}</p>
                       <p className="text-xs text-slate-600 truncate mt-0.5">{inq.reason || '—'}</p>
                       <p className="text-xs text-slate-400 mt-0.5 truncate">{inq.inquiry_code} · {timeAgo(parseDT(inq.created_at))}</p>
+                      {inq.duplicate_of ? <div className="mt-1"><DuplicateBadge inquiry={inq} codeOf={codeOf} /></div> : null}
                     </div>
                     <div className="flex items-center gap-1 flex-shrink-0">
                       <StatusBadge status={inq.status} />
@@ -910,7 +955,7 @@ export default function InquiriesPage() {
                               <span className="font-medium text-slate-900 group-hover:text-emerald-700 transition-colors whitespace-nowrap">{inq.full_name}</span>
                               {inq.status === 'New' && <span className="w-1.5 h-1.5 rounded-full bg-sky-500" title="Awaiting review" />}
                             </span>
-                            <span className="block text-xs text-slate-500 tabular-nums">{inq.inquiry_code}</span>
+                            <span className="flex items-center gap-1.5 text-xs text-slate-500 tabular-nums">{inq.inquiry_code}<DuplicateBadge inquiry={inq} codeOf={codeOf} /></span>
                           </span>
                         </button>
                       </td>
@@ -940,7 +985,13 @@ export default function InquiriesPage() {
         )}
       </section>
 
-      {selected && <InquiryDetails inquiry={selected} onClose={closeDrawer} />}
+      {selected && <InquiryDetails inquiry={selected} onClose={closeDrawer} codeOf={codeOf} />}
+
+      {dupWarn && (
+        <DuplicateWarning dup={dupWarn} busy={saving}
+          onCancel={() => { if (!saving) setDupWarn(null) }}
+          onConfirm={() => handleCreate(true)} />
+      )}
 
       {confirm && (
         <ConfirmStatus
@@ -953,7 +1004,7 @@ export default function InquiriesPage() {
       )}
 
       {showForm && (
-        <NewInquiryModal form={form} setForm={setForm} f={f} errors={errors} saving={saving} onClose={closeForm} onSubmit={handleCreate} services={services} />
+        <NewInquiryModal form={form} setForm={setForm} f={f} errors={errors} saving={saving} onClose={closeForm} onSubmit={() => handleCreate(false)} services={services} />
       )}
     </div>
   )
