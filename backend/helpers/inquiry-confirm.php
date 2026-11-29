@@ -86,8 +86,17 @@ function inquiryReceivedEmailHtml(array $inq, string $token): string
           <a href='{$no}' style='display:block;text-align:center;background:#ffffff;color:#374151;text-decoration:none;font-weight:600;font-size:14px;padding:11px 10px;border-radius:8px;border:1px solid #d1d5db'>No, cancel</a>
         </td>
       </tr></table>
+      <!-- Backup links: plain text (not <a> tags), so Brevo does not swap them for its tracking link.
+           Most email apps still make them clickable; otherwise the customer can copy them. -->
+      <div style='margin:18px 0 0;padding:12px 14px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px'>
+        <p style='color:#374151;font-size:12px;font-weight:600;line-height:1.5;margin:0 0 8px'>Button not working? Copy one of these links into your browser:</p>
+        <p style='color:#6b7280;font-size:12px;line-height:1.5;margin:0 0 2px'>To proceed:</p>
+        <p style='color:#059669;font-size:11px;line-height:1.5;margin:0 0 8px;word-break:break-all;font-family:Consolas,Menlo,monospace'>{$yes}</p>
+        <p style='color:#6b7280;font-size:12px;line-height:1.5;margin:0 0 2px'>To cancel:</p>
+        <p style='color:#059669;font-size:11px;line-height:1.5;margin:0;word-break:break-all;font-family:Consolas,Menlo,monospace'>{$no}</p>
+      </div>
       <p style='color:#6b7280;font-size:12px;line-height:1.6;margin:16px 0 0;text-align:center'>
-        These buttons work for {$days} days. Our team will review your answer and contact you.
+        These buttons and links work for {$days} days. Our team will review your answer and contact you.
         If you didn't send this inquiry, you can ignore this email.
       </p>
     </div>
