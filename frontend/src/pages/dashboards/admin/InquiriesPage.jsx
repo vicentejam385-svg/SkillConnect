@@ -739,15 +739,18 @@ export default function InquiriesPage() {
 
     try {
       let userId = inq.user_id || null
+      let newAccount = false   // login details are emailed ONLY when a new account is made here
 
       if (!userId) {
         try {
           const cData = await apiGet('/api/contacts/list.php', { per_page: 100 })
           const all = cData.contacts || cData.users || []
+          // Same email = same customer. Mobile is used only when the inquiry has no email
+          // (two different people can share one mobile number).
           const existing = all.find(c =>
-            c.type === 'client' &&
-            ((inq.email && c.email && c.email.toLowerCase() === inq.email.toLowerCase()) ||
-             (inq.mobile && c.mobile && c.mobile === inq.mobile))
+            c.type === 'client' && (inq.email
+              ? (c.email && c.email.trim().toLowerCase() === inq.email.trim().toLowerCase())
+              : (inq.mobile && c.mobile && c.mobile === inq.mobile))
           )
           if (existing) userId = existing.id
         } catch (e) { console.warn('Client lookup failed:', e) }
@@ -762,6 +765,7 @@ export default function InquiriesPage() {
         })
         if (!step2.success) { showToast(`Client creation failed: ${step2.error}`, 'error'); return }
         userId = (step2.contact || step2.user).id
+        newAccount = true
       }
 
       await apiPut('/api/inquiries/update.php', { id: inq.id, user_id: userId })
@@ -778,26 +782,31 @@ export default function InquiriesPage() {
         if (!isDuplicate(e.message)) { showToast(`Job order failed: ${e.message}`, 'error'); return }
       }
 
-      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'
-      const generatedPassword = Array.from({ length: 10 }, () => chars[Math.floor(Math.random() * chars.length)]).join('') + 'A1'
+      // The customer already has an account: keep their password, send no login email.
+      // They see "Your inquiry was accepted" in their notification bell instead.
+      let credMsg = 'Marked as won. Added to the customer’s existing account (no new login details sent).'
+      if (newAccount) {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'
+        const generatedPassword = Array.from({ length: 10 }, () => chars[Math.floor(Math.random() * chars.length)]).join('') + 'A1'
 
-      let credMsg = 'Marked as won. Account created and login details emailed.'
-      try {
-        const credRes = await fetch('https://saddlebrown-swan-877763.hostingersite.com/backend/api/contacts/send-credentials.php', {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({
-            email: inq.email,
-            name: inq.first_name || inq.full_name?.split(' ')[0] || 'Client',
-            password: generatedPassword,
-          }),
-        })
-        const credData = await credRes.json()
-        if (!credData.success) credMsg = `Won, but credentials failed to save: ${credData.error}`
-        else if (credData.email_sent === false) credMsg = 'Marked as won. Account is active, but the email was not sent (check Brevo setup).'
-      } catch (e) {
-        console.warn('Welcome email failed:', e)
-        credMsg = 'Won, but the credentials request failed.'
+        credMsg = 'Marked as won. Account created and login details emailed.'
+        try {
+          const credRes = await fetch('https://saddlebrown-swan-877763.hostingersite.com/backend/api/contacts/send-credentials.php', {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({
+              email: inq.email,
+              name: inq.first_name || inq.full_name?.split(' ')[0] || 'Client',
+              password: generatedPassword,
+            }),
+          })
+          const credData = await credRes.json()
+          if (!credData.success) credMsg = `Won, but credentials failed to save: ${credData.error}`
+          else if (credData.email_sent === false) credMsg = 'Marked as won. Account is active, but the email was not sent (check Brevo setup).'
+        } catch (e) {
+          console.warn('Welcome email failed:', e)
+          credMsg = 'Won, but the credentials request failed.'
+        }
       }
 
       const won = await apiPut('/api/inquiries/update.php', { id: inq.id, status_id: 9 })
