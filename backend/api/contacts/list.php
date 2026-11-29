@@ -43,6 +43,7 @@ try {
             u.status_id,
             s.label                AS status,
             u.last_login_at,
+            u.profile_photo,
             u.created_at,
             lic.latest_license_expiry,
             CASE

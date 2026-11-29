@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   RefreshCw, AlertCircle, Pencil, Lock, KeyRound, Eye, EyeOff, Mail, Phone, MapPin, User, Check, X,
-  ShieldCheck, BadgeCheck, CalendarDays, ClipboardList, MessageSquare, Clock, Hash, Circle,
+  ShieldCheck, BadgeCheck, CalendarDays, ClipboardList, MessageSquare, Clock, Hash, Circle, Camera,
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
 import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipality } from '@aivangogh/ph-address'
@@ -10,6 +10,9 @@ import {
 } from './CustomerUI'
 
 const NCR_CODE = '1300000000'
+const HOST = 'https://saddlebrown-swan-877763.hostingersite.com'
+const PHOTO_ENDPOINT = `${HOST}/backend/api/contacts/upload-photo.php`
+const MAX_PHOTO_MB = 5
 
 // ── Dates (created_at is UTC from the database, last_login_at is Philippine time) ──
 const parseUTC = s => { if (!s) return null; const d = new Date(String(s).replace(' ', 'T') + 'Z'); return isNaN(d) ? null : d }
@@ -95,6 +98,9 @@ export default function CustomerProfilePage() {
   const [saving,    setSaving]    = useState(false)
   const [profileForm, setProfileForm] = useState({ province: '', city: '', barangay: '', house_street: '' })
   const [toast, showToast] = useToast()
+  const [photoPreview,   setPhotoPreview]   = useState(null)
+  const [photoUploading, setPhotoUploading] = useState(false)
+  const photoRef = useRef()
   const profileCities    = profileForm.province ? getMunicipalitiesByProvince(profileForm.province) : []
   const profileBarangays = profileForm.city     ? getBarangaysByMunicipality(profileForm.city)      : []
 
@@ -154,6 +160,37 @@ export default function CustomerProfilePage() {
       setEditMode(false)
     } catch (e) { showToast(e.message || 'Could not update your address.', 'error') }
     setSaving(false)
+  }
+
+  // Profile photo: show it right away, upload in the background
+  const savedPhoto = contact?.profile_photo
+  const photoSrc = photoPreview || (savedPhoto ? (/^https?:/.test(savedPhoto) ? savedPhoto : `${HOST}/${savedPhoto}`) : null)
+  const handlePhotoPick = async (file) => {
+    if (!file) return
+    if (!file.type.startsWith('image/')) { showToast('Only image files (JPG, PNG) are allowed.', 'error'); return }
+    if (file.size > MAX_PHOTO_MB * 1024 * 1024) {
+      showToast(`Photo must be under ${MAX_PHOTO_MB}MB. Yours is ${(file.size / 1024 / 1024).toFixed(1)}MB.`, 'error'); return
+    }
+    const previous = photoPreview
+    const url = URL.createObjectURL(file)
+    setPhotoPreview(url)
+    setPhotoUploading(true)
+    try {
+      const token = JSON.parse(localStorage.getItem('sc_user'))?.token
+      const fd = new FormData()
+      fd.append('photo', file)
+      fd.append('user_id', contact?.id || '')
+      const res  = await fetch(PHOTO_ENDPOINT, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd })
+      const data = await res.json()
+      if (!data.success) throw new Error(data.error || 'Upload failed')
+      if (data.photo_path) setContact(c => ({ ...c, profile_photo: data.photo_path }))
+      showToast('Profile photo updated.')
+    } catch (err) {
+      URL.revokeObjectURL(url)
+      setPhotoPreview(previous)
+      showToast(err.message && err.message !== 'Upload failed' ? err.message : 'Could not upload your photo. Try again.', 'error')
+    }
+    setPhotoUploading(false)
   }
 
   const handleChangePassword = async () => {
@@ -224,12 +261,25 @@ export default function CustomerProfilePage() {
         <div className="px-5 sm:px-8 pb-5">
           <div className="flex flex-col sm:flex-row sm:items-end gap-3 sm:gap-5">
             {loading ? <Skel className="-mt-10 sm:-mt-12 w-20 h-20 sm:w-24 sm:h-24 rounded-2xl ring-4 ring-white" /> : (
-              <span className="relative -mt-10 sm:-mt-12 w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-gradient-to-br from-emerald-50 to-white ring-4 ring-white shadow-md text-emerald-700 text-2xl sm:text-3xl font-semibold flex items-center justify-center flex-shrink-0">
-                {initials || '?'}
-                <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white flex items-center justify-center shadow-sm">
-                  <BadgeCheck size={18} {...ICON} className="text-emerald-600" />
+              <div className="relative -mt-10 sm:-mt-12 flex-shrink-0">
+                <input ref={photoRef} type="file" className="hidden" accept=".jpg,.jpeg,.png,.webp"
+                  onChange={e => { handlePhotoPick(e.target.files[0] || null); e.target.value = '' }} />
+                <button type="button" onClick={() => photoRef.current?.click()} disabled={photoUploading || !contact}
+                  aria-label="Change profile photo" title="Change profile photo"
+                  className="group relative w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden bg-gradient-to-br from-emerald-50 to-white ring-4 ring-white shadow-md text-emerald-700 text-2xl sm:text-3xl font-semibold flex items-center justify-center">
+                  {photoSrc
+                    ? <img src={photoSrc} alt={fullName} className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" />
+                    : (initials || '?')}
+                  <span className={`absolute inset-0 flex flex-col items-center justify-center gap-0.5 bg-slate-900/70 text-white transition-opacity ${photoUploading ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'}`}>
+                    {photoUploading
+                      ? <RefreshCw size={18} {...ICON} className="animate-spin" />
+                      : <><Camera size={18} {...ICON} /><span className="text-[10px] font-medium leading-none">{photoSrc ? 'Change' : 'Add photo'}</span></>}
+                  </span>
+                </button>
+                <span className="pointer-events-none absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-emerald-600 text-white ring-2 ring-white flex items-center justify-center shadow-md">
+                  <Camera size={13} {...ICON} />
                 </span>
-              </span>
+              </div>
             )}
             <div className="min-w-0 flex-1 sm:pb-1">
               {loading ? <><Skel className="h-6 w-52" /><Skel className="h-4 w-40 mt-2" /></> : <>
