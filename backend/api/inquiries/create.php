@@ -4,9 +4,10 @@
 // the customer gets a "we received your inquiry" SMS and an email with Yes, proceed / No, cancel buttons.
 //
 // One open inquiry per person (open = not Won / Lost):
-//   - Customer (landing page / My inquiries): same email OR same mobile as an open inquiry -> blocked,
-//     nothing saved, no email / SMS. Email or mobile of an existing customer account (not signed in) ->
+//   - Landing page (not signed in): same email OR same mobile as an open inquiry -> blocked,
+//     nothing saved, no email / SMS. Email or mobile of an existing customer account ->
 //     "please sign in". Same first + last name only -> saved, marked "possible duplicate".
+//   - Signed-in customer (My inquiries): may send several inquiries (e.g. different services).
 //   - Admin: any match (email, mobile or name) -> warning first (409 possible_duplicate);
 //     the admin can send again with confirm_duplicate = true to save it anyway (marked "possible duplicate").
 require_once __DIR__ . '/../../cors.php';
@@ -144,7 +145,7 @@ $first1  = strtolower(strtok(trim($data['first_name']), ' ') ?: '');
 $last    = strtolower(trim($data['last_name']));
 $lastKey = strtolower(preg_replace('/\s+(jr|sr|ii|iii|iv)\.?$/i', '', $last));
 
-function dupJson(int $code, array $body): never {
+function dupJson(int $code, array $body): void {
     http_response_code($code);
     echo json_encode(array_merge(['success' => false], $body));
     exit;
@@ -182,8 +183,10 @@ try {
         'by'     => $matchBy,
     ] : null;
 
-    if ($customerSent) {
-        // Same email or mobile as an open inquiry -> blocked (nothing saved, nothing sent)
+    if ($customerSent && $linkedUserId) {
+        // Signed-in customer: several inquiries are allowed, no check
+    } elseif ($customerSent) {
+        // Landing page: same email or mobile as an open inquiry -> blocked (nothing saved, nothing sent)
         if ($match && $matchBy === 'contact') {
             dupJson(409, [
                 'code'  => 'open_inquiry',
@@ -193,7 +196,7 @@ try {
             ]);
         }
         // Email or mobile already used by a customer account -> sign in first
-        if (!$linkedUserId && ($email !== '' || $mobile10 !== '')) {
+        if ($email !== '' || $mobile10 !== '') {
             $st = $pdo->prepare("SELECT id FROM users
                                  WHERE type = 'client'
                                    AND ((? <> '' AND LOWER(TRIM(email)) = ?)
