@@ -12,7 +12,7 @@ import {
 
 // Customer-friendly names and colors for the inquiry statuses
 const STATUS = {
-  New:       ['Under review', 'bg-violet-50 text-violet-700 ring-violet-200',    'bg-violet-500'],
+  New:       ['New',          'bg-sky-50 text-sky-700 ring-sky-200',             'bg-sky-500'],     // same as the admin's "New"
   Pending:   ['Under review', 'bg-violet-50 text-violet-700 ring-violet-200',    'bg-violet-500'],
   Reviewed:  ['Under review', 'bg-violet-50 text-violet-700 ring-violet-200',    'bg-violet-500'],
   Won:       ['Accepted',     'bg-emerald-50 text-emerald-700 ring-emerald-200', 'bg-emerald-500'],
