@@ -141,6 +141,9 @@ function InquiryForm({ initialReason = '', onSuccess }) {
   const [submitting, setSubmitting] = useState(false)
   const [apiError, setApiError] = useState('')
 
+  // The message only shows right after a send was refused: once the customer edits the form, hide it
+  useEffect(() => { setApiError(''); setApiCode('') }, [form])
+
   const f = (key, val) => { setForm(p => ({ ...p, [key]: val })); setErrors(e => ({ ...e, [key]: undefined })) }
 
   const NCR_CODE = '1300000000'
@@ -221,9 +224,9 @@ function InquiryForm({ initialReason = '', onSuccess }) {
       {apiError && apiCode === 'open_inquiry' && (
         /* Same email / mobile already has an inquiry in progress: nothing was sent */
         <div role="status" className="sm:col-span-2 flex items-start gap-2.5 p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm">
-          <Info size={16} {...ICON} className="mt-0.5 flex-shrink-0 text-amber-600" />
+          <span className="flex h-5 items-center flex-shrink-0"><Info size={16} {...ICON} className="text-amber-600" /></span>
           <div className="min-w-0">
-            <p className="font-medium">Your inquiry is already being processed</p>
+            <p className="font-medium leading-5">Your inquiry is already being processed</p>
             <p className="mt-0.5 text-amber-800/90">{apiError}</p>
           </div>
         </div>
@@ -232,8 +235,8 @@ function InquiryForm({ initialReason = '', onSuccess }) {
         /* Email / mobile belongs to a customer account: sign in instead */
         <div role="status" className="sm:col-span-2 flex flex-col sm:flex-row sm:items-center gap-3 p-3.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-sm">
           <div className="flex items-start gap-2.5 min-w-0 flex-1">
-            <Info size={16} {...ICON} className="mt-0.5 flex-shrink-0 text-sky-600" />
-            <p>{apiError}</p>
+            <span className="flex h-5 items-center flex-shrink-0"><Info size={16} {...ICON} className="text-sky-600" /></span>
+            <p className="leading-5">{apiError}</p>
           </div>
           <button type="button" onClick={() => navigate('/login')}
             className="flex-shrink-0 h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors">Sign in</button>
@@ -241,7 +244,7 @@ function InquiryForm({ initialReason = '', onSuccess }) {
       )}
       {apiError && !['open_inquiry', 'has_account'].includes(apiCode) && (
         <div className="sm:col-span-2 flex items-start gap-2.5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
-          <AlertCircle size={16} {...ICON} className="mt-0.5 flex-shrink-0" />{apiError}
+          <span className="flex h-5 items-center flex-shrink-0"><AlertCircle size={16} {...ICON} /></span><span>{apiError}</span>
         </div>
       )}
 
