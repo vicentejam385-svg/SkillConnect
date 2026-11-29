@@ -7,7 +7,7 @@ import {
   PanelLeftClose, PanelLeftOpen, X, ArrowLeftRight, User,
   Bell, FileText, ThumbsUp, XCircle, CheckCircle2, UserX, Hammer,
   Camera, CalendarCheck, CalendarClock as CalendarAsk, BadgeCheck as Done,
-  Mail, Briefcase as JobIcon, AlertTriangle, ShieldAlert, CalendarX,
+  Mail, Briefcase as JobIcon, AlertTriangle, ShieldAlert, CalendarX, ArrowLeft,
 } from 'lucide-react'
 import { useAuth } from '../../../context/AuthContext'
 import { apiGet, apiPost } from '../../../utils/api'
@@ -505,13 +505,23 @@ function isAdminSession() {
 }
 
 // ── Top Bar ────────────────────────────────────────────────────
-export function TopBar({ onMenuToggle, items = NAV_ITEMS, rootLabel = 'Admin', userMenu = {}, bellEndpoint = null }) {
+// `backTo` (e.g. on My profile): no menu button / breadcrumb, just "← Back"
+export function TopBar({ onMenuToggle, items = NAV_ITEMS, rootLabel = 'Admin', userMenu = {}, bellEndpoint = null, backTo = null }) {
   const location = useLocation()
+  const navigate = useNavigate()
+  // Back to the page they came from; if the profile was opened directly, go to the dashboard
+  const goBack = () => (location.key !== 'default' ? navigate(-1) : navigate(backTo))
   const current = items.find(i => i.path && isActivePath(location.pathname, i.path)) || items.find(i => i.path)
   const CurrentIcon = current.icon
 
   return (
     <header className="h-16 bg-white/90 backdrop-blur border-b border-slate-200 flex items-center justify-between gap-3 px-4 lg:px-6 flex-shrink-0 relative z-30">
+      {backTo ? (
+        <button onClick={goBack}
+          className="inline-flex items-center gap-2 h-9 pl-2 pr-3.5 -ml-1 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+          <ArrowLeft size={18} {...ICON} />Back
+        </button>
+      ) : (
       <div className="flex items-center gap-3 min-w-0">
         <button
           onClick={onMenuToggle}
@@ -530,6 +540,7 @@ export function TopBar({ onMenuToggle, items = NAV_ITEMS, rootLabel = 'Admin', u
           </span>
         </nav>
       </div>
+      )}
 
       <div className="flex items-center gap-1.5">
         {bellEndpoint ? <NotificationBell endpoint={bellEndpoint} /> : isAdminSession() && <NotificationBell />}

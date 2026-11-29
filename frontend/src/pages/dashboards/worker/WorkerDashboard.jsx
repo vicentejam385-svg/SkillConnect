@@ -67,15 +67,18 @@ function WorkerAdminLayout({ items, children, roleLabel = 'Worker · Admin', bel
   const [mobileOpen, setMobileOpen] = useState(false)
   const location = useLocation()
   useEffect(() => { setMobileOpen(false) }, [location.pathname])
+  const onProfile = location.pathname.startsWith('/worker/profile')
 
   return (
     <div className="flex h-screen bg-gray-50 overflow-hidden" style={{ fontFamily: "'Inter', sans-serif" }}>
       <style>{scrollbarStyle}</style>
-      <Sidebar items={items} collapsed={collapsed} onToggle={() => setCollapsed(p => !p)}
-        mobileOpen={mobileOpen} onMobileClose={() => setMobileOpen(false)} />
+      {/* My profile: no sidebar, just "← Back" in the top bar */}
+      {!onProfile && <Sidebar items={items} collapsed={collapsed} onToggle={() => setCollapsed(p => !p)}
+        mobileOpen={mobileOpen} onMobileClose={() => setMobileOpen(false)} />}
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
         <TopBar items={items} rootLabel="SkillConnect" onMenuToggle={() => setMobileOpen(p => !p)}
-          userMenu={{ roleLabel, profilePath: '/worker/profile', hideSwitch: true }} bellEndpoint={bell} />
+          userMenu={{ roleLabel, profilePath: '/worker/profile', hideSwitch: true }} bellEndpoint={bell}
+          backTo={onProfile ? '/worker/dashboard' : null} />
         <main className="flex-1 overflow-y-auto custom-scroll p-4 lg:p-6">
           {children}
         </main>
