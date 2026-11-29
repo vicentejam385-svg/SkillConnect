@@ -6,7 +6,7 @@ import {
   HardHat, ClipboardList, ArrowRight, CheckCircle2, Building2, Wrench, Shield, Send,
   AlertCircle, Mail, Phone, MapPin, Clock, Zap, Award, Hammer, TreePine,
   PaintBucket, Layers, Droplets, LayoutGrid, Menu, X, ChevronDown, Loader2,
-  UserCheck, LineChart, Star, Users,
+  UserCheck, LineChart, Star, Users, Info,
 } from 'lucide-react'
 
 const ICON = { strokeWidth: 1.75 }
@@ -128,6 +128,9 @@ const EMPTY_FORM = {
 }
 
 function InquiryForm({ initialReason = '', onSuccess }) {
+  const navigate = useNavigate()
+  const [apiCode, setApiCode] = useState('')   // 'open_inquiry' | 'has_account' | ''
+  const msgRef = useRef(null)
   const [form, setForm] = useState({
     first_name: '', middle_name: '', last_name: '', suffix: '',
     email: '', mobile: '+63',
@@ -177,7 +180,7 @@ function InquiryForm({ initialReason = '', onSuccess }) {
   }
 
   const handleSubmit = async () => {
-    setApiError('')
+    setApiError(''); setApiCode('')
     if (!validate()) return
     setSubmitting(true)
     try {
@@ -193,11 +196,13 @@ function InquiryForm({ initialReason = '', onSuccess }) {
         }),
       })
       const data = await res.json()
-      if (!data.success) throw new Error(data.error)
+      if (!data.success) { setApiCode(data.code || ''); throw new Error(data.error) }
       setForm(EMPTY_FORM)
       onSuccess?.()
     } catch (err) {
       setApiError(err.message || 'Submission failed. Please try again.')
+      // The form can be long: bring the message into view
+      setTimeout(() => msgRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
     } finally {
       setSubmitting(false)
     }
@@ -212,7 +217,29 @@ function InquiryForm({ initialReason = '', onSuccess }) {
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-5">
-      {apiError && (
+      <div ref={msgRef} className="sm:col-span-2 -mt-5 h-0" aria-hidden="true" />
+      {apiError && apiCode === 'open_inquiry' && (
+        /* Same email / mobile already has an inquiry in progress: nothing was sent */
+        <div role="status" className="sm:col-span-2 flex items-start gap-2.5 p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm">
+          <Info size={16} {...ICON} className="mt-0.5 flex-shrink-0 text-amber-600" />
+          <div className="min-w-0">
+            <p className="font-medium">Your inquiry is already being processed</p>
+            <p className="mt-0.5 text-amber-800/90">{apiError}</p>
+          </div>
+        </div>
+      )}
+      {apiError && apiCode === 'has_account' && (
+        /* Email / mobile belongs to a customer account: sign in instead */
+        <div role="status" className="sm:col-span-2 flex flex-col sm:flex-row sm:items-center gap-3 p-3.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-sm">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <Info size={16} {...ICON} className="mt-0.5 flex-shrink-0 text-sky-600" />
+            <p>{apiError}</p>
+          </div>
+          <button type="button" onClick={() => navigate('/login')}
+            className="flex-shrink-0 h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors">Sign in</button>
+        </div>
+      )}
+      {apiError && !['open_inquiry', 'has_account'].includes(apiCode) && (
         <div className="sm:col-span-2 flex items-start gap-2.5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
           <AlertCircle size={16} {...ICON} className="mt-0.5 flex-shrink-0" />{apiError}
         </div>
