@@ -1,5 +1,5 @@
 <?php
-// backend/api/inquiries/create.php
+// backend/api/inquiries/create.php   *** TEST VERSION (has "dup_check" in the response) ***
 // Inquiries sent by the customer (website or customer account) need an email and a mobile number:
 // the customer gets a "we received your inquiry" SMS and an email with Yes, proceed / No, cancel buttons.
 //
@@ -152,6 +152,8 @@ function dupJson(int $code, array $body): void {
 }
 
 $duplicateOf = null;
+$dupCheck    = 'not run';   // TEMPORARY: shown in the response so we can see what the check did
+$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);   // make a failing query show its error
 try {
     $openSql = "SELECT id, inquiry_code, reason, first_name, last_name, email, mobile
                 FROM inquiries
@@ -183,6 +185,8 @@ try {
         'by'     => $matchBy,
     ] : null;
 
+    $dupCheck = 'ran: customerSent=' . ($customerSent ? 'yes' : 'no') . ', signedIn=' . ($linkedUserId ? 'yes' : 'no')
+              . ', admin=' . ($adminTok ? 'yes' : 'no') . ', match=' . ($matchBy ?: 'none');
     if ($customerSent && $linkedUserId) {
         // Signed-in customer: several inquiries are allowed, no check
     } elseif ($customerSent) {
@@ -223,7 +227,8 @@ try {
         }
         $duplicateOf = (int)$match['id'];
     }
-} catch (PDOException $e) {
+} catch (Throwable $e) {
+    $dupCheck = 'error: ' . $e->getMessage();
     error_log('Inquiry duplicate check failed: ' . $e->getMessage());   // never block because of the check itself
 }
 
@@ -300,6 +305,7 @@ try {
             : 'Inquiry submitted successfully.',
         'inquiry' => $inquiry,
         'notify'  => $notify,
+        'dup_check' => $dupCheck,   // TEMPORARY
     ]);
 
 } catch (PDOException $e) {
