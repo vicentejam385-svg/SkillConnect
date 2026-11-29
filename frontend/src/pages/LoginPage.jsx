@@ -2,9 +2,9 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { apiGet } from '../utils/api'
+import { apiGet, SIGNOUT_REASON_KEY } from '../utils/api'
 import {
-  Eye, EyeOff, AlertCircle, ArrowRight, ArrowLeft, HardHat, User, Lock, Loader2,
+  Eye, EyeOff, AlertCircle, ArrowRight, ArrowLeft, HardHat, User, Lock, Loader2, MonitorSmartphone,
   ClipboardList, CalendarDays, LineChart,
 } from 'lucide-react'
 
@@ -64,6 +64,12 @@ export default function LoginPage() {
   const [countdown,    setCountdown]    = useState('')
 
   const showError = msg => { setError(msg); setErrorKey(k => k + 1) }
+
+  // Signed out because the account was signed in on another device (shown once)
+  const [replaced] = useState(() => {
+    try { return localStorage.getItem(SIGNOUT_REASON_KEY) === 'session_replaced' } catch { return false }
+  })
+  useEffect(() => { try { localStorage.removeItem(SIGNOUT_REASON_KEY) } catch { /* ignore */ } }, [])
   const lockUntil = ts => { setLockedUntil(ts); saveLocalLock(ts); setAttemptsLeft(0); setPassword('') }
 
   // Ask the server if this browser is locked (on load, and again when the timer ends)
@@ -245,6 +251,17 @@ export default function LoginPage() {
 
             <h2 className="text-2xl font-semibold text-slate-900 tracking-tight">Sign in</h2>
             <p className="mt-1 text-sm text-slate-500">Enter your credentials to access your account.</p>
+
+            {/* Signed out because of a sign-in on another device */}
+            {replaced && !error && !isLocked && (
+              <div role="status" className="lg-up mt-6 flex items-start gap-2.5 px-3.5 py-3 rounded-lg text-sm bg-sky-50 text-sky-900 ring-1 ring-inset ring-sky-200/70">
+                <MonitorSmartphone size={16} {...ICON} className="flex-shrink-0 mt-0.5 text-sky-600" />
+                <div className="min-w-0">
+                  <p className="font-medium">You were signed out</p>
+                  <p className="text-xs mt-0.5 text-sky-800/90">Your account was signed in on another device. If this wasn't you, sign in and change your password right away.</p>
+                </div>
+              </div>
+            )}
 
             {/* Error / lockout message (kept small and calm) */}
             {(error || isLocked) && (

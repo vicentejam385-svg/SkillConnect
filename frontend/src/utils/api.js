@@ -2,6 +2,9 @@ import axios from 'axios'
 
 export const BASE_URL = import.meta.env.VITE_API_URL || 'https://saddlebrown-swan-877763.hostingersite.com/backend'
 
+// Why this device was signed out (shown once on the login page)
+export const SIGNOUT_REASON_KEY = 'sc_signout_reason'
+
 const api = axios.create({
   baseURL: BASE_URL,
   headers: { 'Content-Type': 'application/json' },
@@ -27,8 +30,13 @@ api.interceptors.response.use(
       const url = err.config?.url || ''
       // Don't redirect if it's the login endpoint itself
       if (!url.includes('/auth/login.php') && !url.includes('/auth/logout.php') && !url.includes('/auth/change-password.php')) {
+        // Signed in on another device → tell the person why on the login page
+        if (err.response.data?.code === 'session_replaced') {
+          try { localStorage.setItem(SIGNOUT_REASON_KEY, 'session_replaced') } catch {}
+        }
         localStorage.removeItem('sc_user')
-        window.location.href = '/login'
+        localStorage.removeItem('sc_worker_session')
+        if (window.location.pathname !== '/login') window.location.href = '/login'
       }
     }
     return Promise.reject(err)

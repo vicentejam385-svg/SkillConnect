@@ -3,6 +3,7 @@ import { createContext, useContext, useState, useEffect } from 'react'
 import { apiGet, apiPost, BASE_URL } from '../utils/api'
 
 const AuthContext = createContext(null)
+const SESSION_CHECK_MS = 5000    // how often to check that this is still the active sign-in (5 seconds)
 
 export function AuthProvider({ children }) {
   const [user, setUser]       = useState(null)
@@ -49,6 +50,23 @@ export function AuthProvider({ children }) {
       })
       .catch(() => {})
   }, [user?.id, user?.loginRole, user?.profile_photo])
+
+  // One active sign-in per account: check every 5 seconds (and when the tab is opened again).
+  // If the account was signed in on another device, the server answers "session_replaced"
+  // and utils/api.js signs this device out and opens the login page.
+  useEffect(() => {
+    if (!user?.token) return
+    const check = () => { if (!document.hidden) apiGet('/api/auth/session-check.php').catch(() => {}) }
+    const id = setInterval(check, SESSION_CHECK_MS)
+    const onVisible = () => { if (!document.hidden) check() }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', check)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', check)
+    }
+  }, [user?.token])
   const login = async (credential, password) => {
     // Single unified endpoint — replaces both login.php and worker-login.php
     const data = await apiPost('/api/auth/login.php', {

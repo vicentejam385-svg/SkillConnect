@@ -2,6 +2,7 @@
 // api/auth/login.php — Unified login for skillconnect_new_db
 // One users table (superadmin / admin / worker / client) + roles table for admin access.
 // Brute-force protection: per browser + account (see RATE LIMIT below).
+// One active sign-in per account: a new sign-in signs out the older device (middleware/jwt.php).
 
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../config/db.php';
@@ -271,8 +272,12 @@ try {
     // Keep that value in the token so the rest of your system keeps working.
     $tokenRole = ($type === 'superadmin') ? 'super_admin' : $type;
 
+    // New session: any other device signed in to this account is signed out
+    $sid        = jwtStartSession((int)$row['id']);
+
     $claims = [
         'sub'              => $row['id'],
+        'sid'              => $sid,
         'name'             => $fullName,
         'role'             => $tokenRole,
         'user_code'        => $row['user_code'],
