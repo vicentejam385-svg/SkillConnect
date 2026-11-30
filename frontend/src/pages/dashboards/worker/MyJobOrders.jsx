@@ -512,10 +512,12 @@ export default function MyJobOrders() {
                     className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-200 bg-white text-[13px] font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 active:scale-[.97] transition-all">
                     <Eye size={15} {...ICON} /> View
                   </button>
+                  {['Scheduled', 'In Progress'].includes(jo.status) && (
                   <button onClick={e => { e.stopPropagation(); openProgress(jo, pct) }}
                     className="group inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-medium shadow-[0_6px_14px_-6px_rgba(5,150,105,.7)] hover:shadow-[0_10px_20px_-6px_rgba(5,150,105,.8)] active:scale-[.97] transition-all">
                     <Camera size={15} {...ICON} className="group-hover:-rotate-12 transition-transform" /> Update progress
                   </button>
+                  )}
                   {jo.status === 'In Progress' && !jo.finished_at && (
                     <button onClick={e => { e.stopPropagation(); setFinishJob(jo) }}
                       className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-emerald-200 bg-white text-[13px] font-medium text-emerald-700 hover:bg-emerald-50 active:scale-[.97] transition-all">

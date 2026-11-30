@@ -337,6 +337,10 @@ try {
             'The worker for your job order changed. We will send you a new date for the site visit soon.',
             $oldWorker);
     }
+    // Job complete: open site visits are closed (checked in = Complete, not yet visited = Cancelled)
+    if (array_key_exists('status', $chgNew) && $nowStatus === JO_STATUS_COMPLETE) {
+        svCloseJobVisitsOnComplete($pdo, $id);
+    }
     if (array_key_exists('status', $chgNew) && in_array($nowStatus, [JO_STATUS_ON_HOLD, JO_STATUS_CANCELLED], true)) {
         $what = $nowStatus === JO_STATUS_ON_HOLD ? 'on hold' : 'cancelled';
         svCancelJobVisits($pdo, $id,

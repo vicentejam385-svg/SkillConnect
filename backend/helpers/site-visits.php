@@ -541,6 +541,36 @@ function svAutoOcular(PDO $pdo, int $jobOrderId, bool $byAdmin = false, string $
  * Cancel the open visits of a job order (all, or only one worker's) and tell the people involved.
  * Returns how many were cancelled. Never throws.
  */
+/**
+ * The job order is complete: its open site visits are closed.
+ * A visit the worker already checked in at becomes Complete; one that hasn't happened yet is cancelled.
+ * Returns how many were closed. Never throws.
+ */
+function svCloseJobVisitsOnComplete(PDO $pdo, int $jobOrderId): int
+{
+    try {
+        $open = implode(',', svOpenStatuses());
+        $st = $pdo->prepare("SELECT id, worker_user_id, visit_type, prop_turn, prop_worker_ok, checkin_at FROM schedules
+                             WHERE job_order_id = ? AND status_id IN ($open)");
+        $st->execute([$jobOrderId]);
+        $n = 0;
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $v) {
+            $done = !empty($v['checkin_at']);
+            $pdo->prepare("UPDATE schedules SET status_id = ?, prop_turn = NULL WHERE id = ?")
+                ->execute([$done ? SV_COMPLETE : SV_CANCELLED, $v['id']]);
+            $n++;
+            if (!$done && $v['worker_user_id'] && svWorkerCanSee($v)) {
+                svNotify($pdo, (int)$v['id'], 'visit_update', svTypeLabel($v['visit_type']) . ' cancelled',
+                    'The job order is complete, so you don’t need to go on this visit.', (int)$v['worker_user_id'], false);
+            }
+        }
+        return $n;
+    } catch (Throwable $e) {
+        error_log('[site-visits] close visits on complete failed for job order ' . $jobOrderId . ': ' . $e->getMessage());
+        return 0;
+    }
+}
+
 function svCancelJobVisits(PDO $pdo, int $jobOrderId, string $workerText, ?string $customerText = null, ?int $onlyWorkerId = null): int
 {
     try {

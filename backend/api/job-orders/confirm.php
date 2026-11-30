@@ -11,6 +11,7 @@ require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../middleware/audit.php';
 require_once __DIR__ . '/../../helpers/job-order-status.php';
 require_once __DIR__ . '/../../helpers/job-order-photos.php';
+require_once __DIR__ . '/../../helpers/site-visits.php';
 
 handleCors();
 header('Content-Type: application/json');
@@ -65,6 +66,9 @@ if ($action === 'confirm') {
     );
     $upd->execute([JO_STATUS_COMPLETE, $now, $who, $now, $id, $status]);
     if ($upd->rowCount() !== 1) confirmFail('This job was already updated. Refresh and try again.', 409);
+
+    // Job complete: open site visits are closed (checked in = Complete, not yet visited = Cancelled)
+    svCloseJobVisitsOnComplete($pdo, $id);
 
     auditLog(array_merge(auditActor($auth), [
         'action'         => 'STATUS_CHANGE',
