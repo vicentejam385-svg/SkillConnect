@@ -2,8 +2,10 @@ import { useState, useEffect, useMemo } from 'react'
 import {
   ClipboardList, MapPin, Calendar, Search, CheckCircle2, Image as ImageIcon, Flag,
   CalendarCheck, CalendarDays, Hourglass, HardHat, FileText, Hash, Wallet, ChevronDown, AlertCircle, RefreshCw, Eye,
+  Download,
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
+import { downloadJobOrderPdf } from '../../../utils/jobOrderPdf'
 import {
   ICON, MIN_SKELETON_MS, Skel, Toast, useToast, Modal, ModalHeader, PageHeader, EmptyState, StatusBadge,
   inputCls, btnSecondary, btnSmPrimary, btnSmSecondary, fmtDate, fmtTime, ymd, isWeekend,
@@ -137,10 +139,15 @@ export default function CustomerJobOrdersPage() {
                       <span>Still to do: “{jo.issue_note}”. The worker is working on it.</span>
                     </p>
                   )}
-                  {jo.status === 'Complete' && jo.completed_at && (
-                    <p className="mt-4 flex items-center gap-2 text-[13px] text-emerald-700">
-                      <CheckCircle2 size={16} {...ICON} />Completed on {fmtDate(jo.completed_at)}
-                    </p>
+                  {jo.status === 'Complete' && (
+                    <div className="mt-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                      {jo.completed_at && (
+                        <p className="flex-1 flex items-center gap-2 text-[13px] text-emerald-700">
+                          <CheckCircle2 size={16} {...ICON} />Completed on {fmtDate(jo.completed_at)}
+                        </p>
+                      )}
+                      <PdfButton jo={jo} visits={visits} onError={msg => done(msg, 'error')} />
+                    </div>
                   )}
                 </div>
               </div>
@@ -149,7 +156,7 @@ export default function CustomerJobOrdersPage() {
         </div>
       )}
 
-      {selected && <JobDetails jo={selected} onClose={() => setSelected(null)} />}
+      {selected && <JobDetails jo={selected} visits={visits} onError={msg => done(msg, 'error')} onClose={() => setSelected(null)} />}
     </div>
   )
 }
@@ -166,7 +173,24 @@ function Meta({ icon: Icon, label, value }) {
 }
 
 // ── Details ────────────────────────────────────────────────────
-function JobDetails({ jo, onClose }) {
+// ── Download PDF (completed job orders only) ───────────────────
+function PdfButton({ jo, visits, onError }) {
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    setBusy(true)
+    try { await downloadJobOrderPdf(jo) }
+    catch (e) { onError?.(e?.response?.data?.error || e?.message || 'Could not make the PDF. Please try again.') }
+    setBusy(false)
+  }
+  return (
+    <button onClick={run} disabled={busy} className={btnSmSecondary}>
+      {busy ? <RefreshCw size={14} {...ICON} className="animate-spin" /> : <Download size={15} {...ICON} />}
+      {busy ? 'Preparing…' : 'Download PDF'}
+    </button>
+  )
+}
+
+function JobDetails({ jo, visits = [], onError, onClose }) {
   const rows = [
     { icon: FileText,  label: 'Service',       value: jo.service || jo.description },
     { icon: FileText,  label: 'Contract',      value: jo.contract_type },
@@ -197,7 +221,8 @@ function JobDetails({ jo, onClose }) {
         </dl>
         <ProgressPhotos jobId={jo.id} />
       </div>
-      <div className="px-5 sm:px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex justify-end flex-shrink-0">
+      <div className="px-5 sm:px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex justify-end gap-2 flex-shrink-0">
+        {jo.status === 'Complete' && <PdfButton jo={jo} visits={visits} onError={onError} />}
         <button onClick={onClose} className={btnSecondary}>Close</button>
       </div>
     </Modal>
