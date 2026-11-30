@@ -547,7 +547,7 @@ export default function AdminHome() {
       const [inqData, joData, contactsData, schedData, workersData, licData, rrData] = await Promise.all([
         apiGet('/api/inquiries/list.php',  { per_page: 100 }),
         apiGet('/api/job-orders/list.php', { per_page: 50 }),
-        apiGet('/api/contacts/list.php',   { per_page: 1 }),
+        apiGet('/api/contacts/list.php',   { per_page: 1, type: 'client' }),   // customers only (workers have their own card)
         apiGet('/api/schedules/list.php',  { per_page: 500 }),
         apiGet('/api/contacts/list.php',   { per_page: 1, type: 'worker' }),
         apiGet('/api/licenses/list.php',   { per_page: 100 }),
@@ -614,7 +614,11 @@ export default function AdminHome() {
 
   const recentJobOrders = allJobOrders.slice(0, 6)
   const statusData = groupStatuses(allJobOrders)
-  const workerShare = counts.contacts ? Math.round(((counts.workers || 0) / counts.contacts) * 100) : 0
+  // Customers with a job order that is still going (not complete or cancelled)
+  const activeClients = new Set(allJobOrders
+    .filter(j => !['Complete', 'Completed', 'Cancelled'].includes(j.status))
+    .map(j => j.client_user_id ?? j.client_contact_id).filter(Boolean)).size
+  const activeShare = counts.contacts ? Math.min(100, Math.round((activeClients / counts.contacts) * 100)) : 0
   const hasActivity = monthly.inquiries.some(Boolean) || monthly.jobOrders.some(Boolean)
 
 
@@ -632,9 +636,9 @@ export default function AdminHome() {
       footer: (
         <div>
           <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
-            <div className="sc-bar h-full bg-amber-400 rounded-full" style={{ width: `${workerShare}%` }} />
+            <div className="sc-bar h-full bg-amber-400 rounded-full" style={{ width: `${activeShare}%` }} />
           </div>
-          <p className="mt-2 text-xs text-slate-500">{workerShare}% are workers</p>
+          <p className="mt-2 text-xs text-slate-500">{counts.contacts ? `${activeClients} with an ongoing job order` : 'No customers yet'}</p>
         </div>
       ),
     },
