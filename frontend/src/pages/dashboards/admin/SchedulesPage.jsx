@@ -734,8 +734,11 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
 
   const job = jobs.find(j => String(j.id) === String(jobId)) || null
   const todayKey = dayKey(new Date())
+  // Visits can't be after the job order ends
+  const jobEnd = job?.end_date ? String(job.end_date).slice(0, 10) : ''
   const dateBlock = s => {
     if (s < todayKey) return 'Past date'
+    if (jobEnd && s > jobEnd) return 'After the job order ends'
     if (isWeekend(s)) return 'Weekend'
     if (holidays[s]) return `Holiday: ${holidays[s]}`
     return null
@@ -787,6 +790,7 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   else if (isWeekend(date)) missing.date = 'Site visits are Monday to Friday only.'
   else if (holidays[date]) missing.date = `No site visits on holidays (${holidays[date]}).`
   else if (date < todayKey) missing.date = 'Pick today or a later date.'
+  else if (jobEnd && date > jobEnd) missing.date = `Pick a date on or before the job order's end date (${fmtDate(parseDT(`${jobEnd} 00:00`), { month: 'short', day: 'numeric', year: 'numeric' })}).`
   if (!time) missing.time = 'Pick a start time.'
   else if (endTime <= time) missing.time = 'The visit must end on the same day.'
   if (!worker) missing.worker = 'Choose who goes.'

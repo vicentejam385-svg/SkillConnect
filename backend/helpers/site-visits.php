@@ -440,8 +440,11 @@ function svAnnounceFinal(PDO $pdo, int $visitId, bool $workerSawItBefore, string
  * Returns ['ok' => true, 'id', 'date'] or ['ok' => false, 'reason' => not_scheduled|exists|no_free_day|error].
  * Never throws.
  */
-function svAutoOcular(PDO $pdo, int $jobOrderId): array
+function svAutoOcular(PDO $pdo, int $jobOrderId, bool $byAdmin = false): array
 {
+    // The ocular visit is created only when the admin clicks "Send date to customer"
+    // (Plan site visit). Assigning a worker or moving the job to Scheduled no longer creates it.
+    if (!$byAdmin) return ['ok' => false, 'reason' => 'manual'];
     try {
         $jo = svLoadJob($pdo, $jobOrderId);
         if (!$jo || (int)$jo['status_id'] !== JO_STATUS_SCHEDULED || empty($jo['worker_user_id'])) {

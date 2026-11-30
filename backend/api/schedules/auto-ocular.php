@@ -36,7 +36,7 @@ try {
     if (empty($jo['start_date']) || empty($jo['end_date'])) aoFail('Set the start and end dates of the job order first.');
     if (svNoVisits($jo)) aoFail(SV_NO_VISITS_MSG);
 
-    $res = svAutoOcular($pdo, $jobId);
+    $res = svAutoOcular($pdo, $jobId, true);   // admin clicked "Send date to customer"
     if (!$res['ok']) {
         aoFail([
             'exists'      => 'This job order already has an ocular visit.',
