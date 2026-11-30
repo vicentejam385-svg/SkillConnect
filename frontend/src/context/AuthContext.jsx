@@ -10,6 +10,8 @@ const SESSION_CHECK_MS = 5000    // how often to check that this is still the ac
 // the login page right away (that tab only; the newest tab keeps working).
 const TAB_ID  = Math.random().toString(36).slice(2) + Date.now().toString(36)
 const TAB_KEY = 'sc_active_tab'
+// Pages anyone can open without signing in (they never take over the signed-in tab)
+const PUBLIC_PATHS = ['/', '/login', '/forgot-password', '/inquiry-response']
 const TAB_OUT = 'sc_tab_signed_out'   // sessionStorage (this tab only)
 export const TAB_REASON_KEY = 'sc_tab_reason'
 const tabSignedOut = () => { try { return sessionStorage.getItem(TAB_OUT) === '1' } catch { return false } }
@@ -64,9 +66,13 @@ export function AuthProvider({ children }) {
       .catch(() => {})
   }, [user?.id, user?.loginRole, user?.profile_photo])
 
-  // One tab at a time: this tab takes over when it opens; an older tab goes to the login page
+  // One tab at a time: this tab takes over when it opens; an older tab goes to the login page.
+  // Public pages (e.g. the "Yes, proceed / No, cancel" page opened from an email, the landing page)
+  // don't take over, so opening them in a new tab doesn't sign the account out in the other tab.
   useEffect(() => {
     if (!user?.token) return
+    const path = window.location.pathname
+    if (PUBLIC_PATHS.some(p => p === '/' ? path === '/' : path.startsWith(p))) return
     claimTab()
     const onStorage = e => {
       if (e.key === TAB_KEY && e.newValue) {
