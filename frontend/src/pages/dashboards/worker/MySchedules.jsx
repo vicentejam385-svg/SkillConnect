@@ -7,6 +7,7 @@ import {
   Camera, ImagePlus, AlertTriangle,
 } from 'lucide-react'
 import api, { apiGet, apiPost } from '../../../utils/api'
+import { DEMO_MODE } from '../../../utils/demo'
 
 const ICON = { strokeWidth: 1.75 }
 const MIN_SKELETON_MS = 800
@@ -412,11 +413,12 @@ function DateHistory({ items }) {
 }
 
 function SuggestDateModal({ visit, onClose, onSent }) {
-  const tomorrow = dayKey(new Date(Date.now() + 86400000))
+  const tomorrow = dayKey(new Date(Date.now() + (DEMO_MODE ? 0 : 86400000)))
   // Ocular visit: only the 3 weekdays right before the job starts. Other visits: inside the job dates.
   const ocularRange = (() => {
     const start = (visit.job_start_date || '').slice(0, 10)
     if (visit.visit_type !== 'ocular' || !start) return null
+    if (DEMO_MODE) { const t = new Date(); return { min: `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`, max: start } }
     const d = new Date(start + 'T00:00:00'), days = []
     while (days.length < 3) { d.setDate(d.getDate() - 1); if (d.getDay() !== 0 && d.getDay() !== 6) days.unshift(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`) }
     return { min: [tomorrow, days[0]].sort().pop(), max: days[2] }
@@ -432,7 +434,7 @@ function SuggestDateModal({ visit, onClose, onSent }) {
 
   const send = async () => {
     if (!date) return fail('Pick a date.')
-    if (isWeekend(date)) return fail('Site visits are Monday to Friday only.')
+    if (!DEMO_MODE && isWeekend(date)) return fail('Site visits are Monday to Friday only.')
     if (date < min) return fail(`Pick ${fmtDate(min)} or later.`)
     if (max && date > max) return fail(`Pick ${fmtDate(max)} or earlier (the job end date).`)
     setBusy(true); setError(null)
@@ -451,7 +453,7 @@ function SuggestDateModal({ visit, onClose, onSent }) {
         <div>
           <label htmlFor="sg-date" className="block text-xs font-medium text-slate-600 mb-1.5">Date</label>
           <input id="sg-date" type="date" min={min} max={max} className={inputCls} value={date} onChange={ev => setDate(ev.target.value)} />
-          {date && isWeekend(date) && <p className="text-xs text-red-600 mt-1.5">Weekends aren't allowed.</p>}
+          {date && !DEMO_MODE && isWeekend(date) && <p className="text-xs text-red-600 mt-1.5">Weekends aren't allowed.</p>}
           <p className="text-xs text-slate-500 mt-1.5">
             Monday to Friday, {fmtTime(visit.start_time)} – {fmtTime(visit.end_time)}{max ? `, between ${fmtDate(min, { month: 'short', day: 'numeric' })} and ${fmtDate(max)}` : ''}.
             {' '}{left <= 1 ? 'This is the last time a new date can be suggested.' : `A new date can be suggested ${left} more times.`}

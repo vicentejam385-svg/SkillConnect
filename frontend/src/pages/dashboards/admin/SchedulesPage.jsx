@@ -7,6 +7,7 @@ import {
   Camera, ThumbsUp, ThumbsDown, AlertTriangle,
 } from 'lucide-react'
 import { apiGet, apiPost, apiPut } from '../../../utils/api'
+import { DEMO_MODE } from '../../../utils/demo'
 
 const HOST = 'https://saddlebrown-swan-877763.hostingersite.com'
 import { createPortal } from 'react-dom'
@@ -62,7 +63,8 @@ const sameDay = (a, b) => a && b && a.getFullYear() === b.getFullYear() && a.get
 const fmtTime = d => d ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '—'
 const fmtDate = (d, opts = { month: 'short', day: 'numeric', year: 'numeric' }) => d ? d.toLocaleDateString(undefined, opts) : '—'
 const dayKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-const isWeekend = dateStr => { const d = new Date(dateStr + 'T00:00'); return d.getDay() === 0 || d.getDay() === 6 }
+// Demo mode: weekends are allowed
+const isWeekend = dateStr => { if (DEMO_MODE) return false; const d = new Date(dateStr + 'T00:00'); return d.getDay() === 0 || d.getDay() === 6 }
 const addMinutes = (time, mins) => {
   const [h, m] = time.split(':').map(Number)
   const t = h * 60 + m + mins
@@ -607,7 +609,7 @@ function VisitDetails({ visit, onClose, onEdit, onStatus, onOpenJob, onFinal, on
         {confirm === 'final' ? (
           <div className="sc-pop flex flex-wrap items-center gap-x-3 gap-y-2">
             <label htmlFor="final-date" className="text-sm text-slate-700">Final date</label>
-            <input id="final-date" type="date" min={dayKey(new Date(Date.now() + 86400000))} value={finalDate} onChange={e => setFinalDate(e.target.value)}
+            <input id="final-date" type="date" min={dayKey(new Date(Date.now() + (DEMO_MODE ? 0 : 86400000)))} value={finalDate} onChange={e => setFinalDate(e.target.value)}
               className={`${inputCls} !w-auto flex-1 min-w-[150px]`} />
             <button onClick={() => setConfirm(null)} disabled={busy} className={btnSecondary}>Back</button>
             <button onClick={setFinal} disabled={busy} className={btnPrimary}>
@@ -656,6 +658,7 @@ function VisitDetails({ visit, onClose, onEdit, onStatus, onOpenJob, onFinal, on
 let HOLIDAY_CACHE = null
 function useHolidays() {
   const [map, setMap] = useState(HOLIDAY_CACHE || {})
+  if (DEMO_MODE) return {}   // demo mode: holidays are allowed
   useEffect(() => {
     if (HOLIDAY_CACHE) return
     const y = new Date().getFullYear()
@@ -794,6 +797,11 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   // Ocular inspection: only the 3 working days (Mon–Fri, no holidays) right before the job starts
   const ocularDays = useMemo(() => {
     if (!jobStart) return []
+    if (DEMO_MODE) {   // demo: any day from today up to the job start date
+      const out = [], d = new Date(todayKey + 'T00:00')
+      for (let i = 0; i < 120 && dayKey(d) <= jobStart; i++) { out.push(dayKey(d)); d.setDate(d.getDate() + 1) }
+      return out
+    }
     const out = [], d = new Date(jobStart + 'T00:00')
     for (let i = 0; i < 30 && out.length < 3; i++) {
       d.setDate(d.getDate() - 1)
@@ -807,7 +815,7 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   const dateBlock = s => {
     if (s < todayKey) return 'Past date'
     if (isOcular && jobStart) {
-      if (s === jobStart) return 'Job order start date'
+      if (!DEMO_MODE && s === jobStart) return 'Job order start date'
       if (s > jobStart) return 'Ocular visits are before the job starts'
       if (!ocularDays.includes(s)) return isWeekend(s) ? 'Weekend' : holidays[s] ? `Holiday: ${holidays[s]}` : 'Only the 3 working days before the start'
       return null
@@ -870,7 +878,7 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   else if (holidays[date]) missing.date = `No site visits on holidays (${holidays[date]}).`
   else if (date < todayKey) missing.date = 'Pick today or a later date.'
   else if (isOcular && jobStart && !ocularDays.includes(date)) missing.date = ocularDays.length
-    ? `Ocular visits can only be on ${ocularDays.map(fmtShort).join(', ')}.`
+    ? (DEMO_MODE ? `Pick a day from today until ${fmtShort(jobStart)}.` : `Ocular visits can only be on ${ocularDays.map(fmtShort).join(', ')}.`)
     : 'No working day left before the job order starts. Move the start date of the job order first.'
   else if (jobEnd && date > jobEnd) missing.date = `Pick a date on or before the job order's end date (${fmtDate(parseDT(`${jobEnd} 00:00`), { month: 'short', day: 'numeric', year: 'numeric' })}).`
   if (isOcular && jobStart && !date && !ocularDays.length) missing.date = 'No working day left before the job order starts. Move the start date of the job order first.'
@@ -1012,7 +1020,8 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
             {' '}– <span className="font-medium text-slate-800">{fmtDate(parseDT(`${jobEnd} 00:00`), { month: 'short', day: 'numeric', year: 'numeric' })}</span>
             {job.contract_type ? ` (${job.contract_type})` : ''}.
             {isOcular && (ocularDays.length
-              ? <> Ocular visit days: <span className="font-medium text-emerald-700">{ocularDays.map(fmtShort).join(', ')}</span>.</>
+              ? DEMO_MODE ? <> Ocular visit: any day from today until {fmtShort(jobStart)}.</>
+              : <> Ocular visit days: <span className="font-medium text-emerald-700">{ocularDays.map(fmtShort).join(', ')}</span>.</>
               : <span className="text-red-600"> No working day left before the start for an ocular visit.</span>)}
           </p>
         )}

@@ -108,8 +108,8 @@ function svCheckSlot(?string $start, ?string $end, bool $allowPast = false): ?st
     if ($end <= $start) return 'The end time must be after the start time.';
     if (substr($start, 0, 10) !== substr($end, 0, 10)) return 'A site visit must start and end on the same day.';
     $dow = (int)(new DateTime($start, jobOrderTz()))->format('N'); // 1 = Monday ... 7 = Sunday
-    if ($dow >= 6) return 'Site visits are Monday to Friday only.';
-    if ($h = (phHolidays((int)substr($start, 0, 4))[substr($start, 0, 10)] ?? null)) return 'No site visits on holidays (' . $h . ').';
+    if (!DEMO_MODE && $dow >= 6) return 'Site visits are Monday to Friday only.';
+    if (!DEMO_MODE && ($h = (phHolidays((int)substr($start, 0, 4))[substr($start, 0, 10)] ?? null))) return 'No site visits on holidays (' . $h . ').';
     if (!$allowPast && $start <= jobOrderNow()) return 'Pick a time later than now.';
     return null;
 }
@@ -273,9 +273,10 @@ function svCheckProposedDate(PDO $pdo, string $date, ?string $jobStart, ?string 
 {
     $d = DateTime::createFromFormat('!Y-m-d', $date, jobOrderTz());
     if (!$d || $d->format('Y-m-d') !== $date) return 'Pick a valid date.';
-    if ((int)$d->format('N') >= 6) return 'Site visits are Monday to Friday only.';
-    if ($h = (phHolidays((int)substr($date, 0, 4))[$date] ?? null)) return 'No site visits on holidays (' . $h . '). Please pick another date.';
-    if ($date < svTomorrow()) return 'Pick a date from tomorrow onwards.';
+    if (!DEMO_MODE && (int)$d->format('N') >= 6) return 'Site visits are Monday to Friday only.';
+    if (!DEMO_MODE && ($h = (phHolidays((int)substr($date, 0, 4))[$date] ?? null))) return 'No site visits on holidays (' . $h . '). Please pick another date.';
+    $today = (new DateTime('today', jobOrderTz()))->format('Y-m-d');
+    if ($date < (DEMO_MODE ? $today : svTomorrow())) return DEMO_MODE ? 'Pick today or a later date.' : 'Pick a date from tomorrow onwards.';
     // Ocular inspection: only one of the 3 working days right before the job starts
     if ($visitType === 'ocular' && $jobStart) {
         $days = svOcularDays($jobStart);
@@ -301,6 +302,12 @@ function svFmtDay(string $date): string
 /** The days an ocular visit can be on: the 3 working days right before the job start (from tomorrow). */
 function svOcularDays(string $jobStart): array
 {
+    if (DEMO_MODE) {   // demo: any day from today up to the job start date
+        $out = [];
+        $d   = new DateTime('today', jobOrderTz());
+        for ($i = 0; $i < 120 && $d->format('Y-m-d') <= substr($jobStart, 0, 10); $i++, $d->modify('+1 day')) $out[] = $d->format('Y-m-d');
+        return $out;
+    }
     return array_values(array_filter(phWorkingDaysBefore(substr($jobStart, 0, 10), 3), fn($x) => $x >= svTomorrow()));
 }
 
@@ -308,11 +315,12 @@ function svOcularDays(string $jobStart): array
 function svPickRandomDay(PDO $pdo, array $jo, int $workerId): ?string
 {
     if (empty($jo['start_date']) || empty($jo['end_date'])) return null;
-    $from = max(substr($jo['start_date'], 0, 10), svTomorrow());
+    $from = max(substr($jo['start_date'], 0, 10), DEMO_MODE ? (new DateTime('today', jobOrderTz()))->format('Y-m-d') : svTomorrow());
     $to   = substr($jo['end_date'], 0, 10);
     $days = [];
     $d    = new DateTime($from, jobOrderTz());
     for ($i = 0; $i < 366 && $d->format('Y-m-d') <= $to; $i++, $d->modify('+1 day')) {
+        if (DEMO_MODE) { $days[] = $d->format('Y-m-d'); continue; }
         if ((int)$d->format('N') >= 6) continue;
         if (isset(phHolidays((int)$d->format('Y'))[$d->format('Y-m-d')])) continue;   // skip holidays
         $days[] = $d->format('Y-m-d');

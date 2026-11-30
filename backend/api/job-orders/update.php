@@ -116,13 +116,15 @@ if (!$before) {
 
 // ── Start date: at least 3 days from today, and no Saturday, Sunday or holiday (only checked when it changes) ──
 if (!empty($data['start_date']) && (string)$data['start_date'] !== (string)($before['start_date'] ?? '')) {
-    $minStart = (new DateTime('today', new DateTimeZone('Asia/Manila')))->modify('+3 days')->format('Y-m-d');
+    // Demo mode: only past dates are blocked
+    $minStart = (new DateTime('today', new DateTimeZone('Asia/Manila')))->modify(DEMO_MODE ? '+0 days' : '+3 days')->format('Y-m-d');
     if (substr((string)$data['start_date'], 0, 10) < $minStart) {
         http_response_code(422);
-        echo json_encode(['success' => false, 'error' => 'The start date must be at least 3 days from today (' . date('M j, Y', strtotime($minStart)) . ' or later), so there is time for the ocular visit.']);
+        echo json_encode(['success' => false, 'error' => DEMO_MODE ? 'The start date can\'t be in the past.'
+            : 'The start date must be at least 3 days from today (' . date('M j, Y', strtotime($minStart)) . ' or later), so there is time for the ocular visit.']);
         exit;
     }
-    if ($why = phNonWorkingReason((string)$data['start_date'])) {
+    if (!DEMO_MODE && ($why = phNonWorkingReason((string)$data['start_date']))) {
         http_response_code(422);
         echo json_encode(['success' => false, 'error' => 'The start date can\'t be a Saturday, Sunday or holiday (' . $why . '). Pick a working day.']);
         exit;

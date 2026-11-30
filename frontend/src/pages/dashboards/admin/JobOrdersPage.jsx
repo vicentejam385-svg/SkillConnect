@@ -7,6 +7,7 @@ import {
   Link2, Info, Check, Lock, Hourglass, Send, UserX, Camera, Flag, ImageIcon, CalendarClock,
 } from 'lucide-react'
 import { apiGet, apiPost, apiPut } from '../../../utils/api'
+import { DEMO_MODE } from '../../../utils/demo'
 import { createPortal } from 'react-dom'
 
 const ICON = { strokeWidth: 1.75 }
@@ -1108,13 +1109,14 @@ function JobOrderModal({
   const startBusy = form.start_date && busyDates.has(form.start_date)
   // Start date rules: a working day (no Saturday, Sunday or holiday), not in the past, worker free
   // The start date is at least 3 days from today (time for the ocular visit). Example: today Dec 1 -> Dec 4 at the earliest.
-  const in3 = (() => { const d = today ? new Date(today) : new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 3); return ymd(d) })()
+  // Demo mode: only past dates are blocked
+  const in3 = (() => { const d = today ? new Date(today) : new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + (DEMO_MODE ? 0 : 3)); return ymd(d) })()
   const minStart = nextAvail && nextAvail > in3 ? nextAvail : in3
   const startBlock = s => {
     const d = new Date(s + 'T00:00:00')
     if (s < minStart) return s < in3 ? 'At least 3 days from today' : 'Past date'
-    if (d.getDay() === 0 || d.getDay() === 6) return 'Weekend'
-    if (holidays[s]) return `Holiday: ${holidays[s]}`
+    if (!DEMO_MODE && (d.getDay() === 0 || d.getDay() === 6)) return 'Weekend'
+    if (!DEMO_MODE && holidays[s]) return `Holiday: ${holidays[s]}`
     if (busyDates.has(s)) return 'Worker is busy'
     return null
   }

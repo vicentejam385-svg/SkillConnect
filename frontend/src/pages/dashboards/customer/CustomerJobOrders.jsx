@@ -5,6 +5,7 @@ import {
   Download,
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
+import { DEMO_MODE } from '../../../utils/demo'
 import { downloadJobOrderPdf } from '../../../utils/jobOrderPdf'
 import {
   ICON, MIN_SKELETON_MS, Skel, Toast, useToast, Modal, ModalHeader, PageHeader, EmptyState, StatusBadge,
@@ -245,11 +246,12 @@ function VisitCard({ visit, onDone }) {
   const [date, setDate] = useState('')
   const [busy, setBusy] = useState(null)
   const [error, setError] = useState(null)
-  const tomorrow = ymd(new Date(Date.now() + 86400000))
+  const tomorrow = ymd(new Date(Date.now() + (DEMO_MODE ? 0 : 86400000)))
   // Ocular visit: only the 3 weekdays right before the job starts. Other visits: inside the job dates.
   const ocularRange = (() => {
     const start = (visit.job_start_date || '').slice(0, 10)
     if (visit.visit_type !== 'ocular' || !start) return null
+    if (DEMO_MODE) { const t = new Date(); return { min: `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`, max: start } }
     const d = new Date(start + 'T00:00:00'), days = []
     while (days.length < 3) { d.setDate(d.getDate() - 1); if (d.getDay() !== 0 && d.getDay() !== 6) days.unshift(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`) }
     return { min: [tomorrow, days[0]].sort().pop(), max: days[2] }
@@ -262,7 +264,7 @@ function VisitCard({ visit, onDone }) {
     setError(null)
     if (action === 'counter') {
       if (!date) return setError('Please pick a date.')
-      if (isWeekend(date)) return setError('Site visits are Monday to Friday only.')
+      if (!DEMO_MODE && isWeekend(date)) return setError('Site visits are Monday to Friday only.')
       if (date < min || (max && date > max)) return setError('Please pick a date within your job order dates.')
     }
     setBusy(action)
