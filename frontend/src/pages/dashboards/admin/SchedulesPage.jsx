@@ -231,7 +231,7 @@ function ModalHeader({ icon: Icon, title, subtitle, onClose, badge }) {
   )
 }
 
-const errText = e => e?.message || 'Something went wrong. Please try again.'
+const errText = e => e?.response?.data?.error || e?.message || 'Something went wrong. Please try again.'
 
 // ── Site visits page ───────────────────────────────────────────
 export default function SchedulesPage() {
@@ -274,7 +274,12 @@ export default function SchedulesPage() {
   }, [planFor]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 1-day jobs have no site visits; visits start from 2-day contracts
-  const visitJobs = useMemo(() => jobOrders.filter(jo => VISIT_JOB_STATUSES.includes(jo.status) && !/^\s*1\s*day\s*$/i.test(String(jo.contract_type || ''))), [jobOrders])
+  const visitJobs = useMemo(() => jobOrders
+    .filter(jo => VISIT_JOB_STATUSES.includes(jo.status) && !/^\s*1\s*day\s*$/i.test(String(jo.contract_type || '')))
+    // One ocular visit per job order: remember the job orders that already have one (planned, ongoing or done)
+    .map(jo => ({ ...jo, ocular_id: (visits.find(v => String(v.job_order_id) === String(jo.id) && v.visit_type === 'ocular'
+      && ['Pending', 'Scheduled', 'In Progress', 'Complete'].includes(v.status)) || {}).id || null })),
+  [jobOrders, visits])
   const viewVisit = visits.find(v => v.id === viewId) || null
 
   // Calendar
@@ -780,6 +785,8 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   const jobLocked = !!editing || !!initial.fromJob
 
   const job = jobs.find(j => String(j.id) === String(jobId)) || null
+  // Ocular inspection can't be picked again once the job order has one (unless editing that same visit)
+  const types = opts.allowed_types.filter(t => t !== 'ocular' || !job?.ocular_id || String(job.ocular_id) === String(editing?.id))
   const todayKey = dayKey(new Date())
   // Visits can't be after the job order ends
   const jobStart = job?.start_date ? String(job.start_date).slice(0, 10) : ''
@@ -828,9 +835,9 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
 
   // Pick a sensible visit type and worker for the job
   useEffect(() => {
-    if (editing || !opts.allowed_types.length) return
-    if (!opts.allowed_types.includes(type)) setType(opts.allowed_types[0])
-  }, [opts.allowed_types]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (editing || !types.length) return
+    if (!types.includes(type)) setType(types[0])
+  }, [types.join()]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (editing || worker || !job?.worker_contact_id || type === 'ocular') return
     setWorker(String(job.worker_contact_id))
@@ -956,7 +963,7 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
               </InfoTip>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {(opts.allowed_types.length ? opts.allowed_types : (editing?.visit_type ? [editing.visit_type] : [])).map(t => {
+              {(types.length ? types : (editing?.visit_type ? [editing.visit_type] : [])).map(t => {
                 const on = type === t
                 return (
                   <button key={t} type="button" onClick={() => setType(t)} aria-pressed={on}
