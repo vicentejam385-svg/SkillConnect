@@ -7,6 +7,7 @@ require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
 require_once __DIR__ . '/../../helpers/site-visits.php';
+require_once __DIR__ . '/../../helpers/site-visit-checkin.php';
 
 handleCors();
 header('Content-Type: application/json');
@@ -106,7 +107,12 @@ try {
     $history = svProposalHistory($pdo, array_column($rows, 'id'));
     $lateAt  = (new DateTime('now', jobOrderTz()))->modify('-' . SV_ANSWER_DAYS . ' days')->format('Y-m-d H:i:s');
     $me      = $role === 'client' ? 'customer' : ($role === 'worker' ? 'worker' : null);
+    $nowS    = jobOrderNow();
     foreach ($rows as &$r) {
+        // Proof of the visit: check-in, Missed, and the customer's answer
+        $r += vcState($r, $nowS);
+        if ($role !== 'worker') $r['can_check_in'] = false;
+        if ($role !== 'client') $r['can_confirm'] = false;
         $r['visit_label'] = svTypeLabel($r['visit_type']);
         $r['proposals']   = $history[(int)$r['id']] ?? [];
         $turn = $r['prop_turn'] ?? null;

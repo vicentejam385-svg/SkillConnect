@@ -138,6 +138,21 @@ try {
         }
     }
 
+    // Site visit proof: "Did the worker visit your place?" (after check-in or after the visit time)
+    $st = $pdo->prepare(
+        "SELECT s.id, s.schedule_code, s.job_order_id, s.start_time, s.end_time, s.checkin_at, jo.job_order_code
+         FROM schedules s
+         LEFT JOIN job_orders jo ON jo.id = s.job_order_id
+         WHERE COALESCE(s.client_user_id, jo.client_user_id) = ? AND s.prop_turn IS NULL AND s.status_id IN (12, 13, 14)
+           AND s.customer_answer IS NULL AND (s.checkin_at IS NOT NULL OR s.end_time <= ?) AND s.end_time >= ?"
+    );
+    $st->execute([$userId, $now->format('Y-m-d H:i:s'), $since]);
+    foreach ($st as $r) $items[] = [
+        'key' => 'c-visit-check:' . $r['id'], 'type' => 'c_visit_answer', 'at' => $r['checkin_at'] ?: $r['end_time'],
+        'who' => '', 'text' => 'Did our worker visit your place for', 'subject' => $r['job_order_code'] ?: $r['schedule_code'],
+        'code' => $fmtDay($r['start_time']), 'link' => '/customer/job-orders', 'target_id' => (int)($r['job_order_id'] ?? 0),
+    ];
+
     // Newest first, at most 50
     usort($items, fn($a, $b) => strcmp((string)$b['at'], (string)$a['at']));
     $items = array_slice($items, 0, 50);

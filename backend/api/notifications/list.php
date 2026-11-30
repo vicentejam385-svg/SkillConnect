@@ -6,6 +6,7 @@
 //   - Worker accepted a job offer
 //   - Worker marked a job order finished
 //   - Nobody accepted a job offer within 24 hours
+//   - Site visit: worker checked in / visit missed (no check-in by the end time) / customer says the worker didn't come
 // Nothing extra is stored: the list is read from inquiries / job_orders. Only "read" is saved.
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
@@ -94,6 +95,35 @@ try {
         'who' => '', 'text' => 'No worker accepted', 'subject' => $r['job_order_code'],
         'code' => $r['job_order_code'], 'link' => '/admin/job-orders', 'target_id' => (int)$r['id'],
     ];
+
+    // 6. Site visits: worker checked in, visit missed, customer says the worker didn't come
+    $st = $pdo->prepare(
+        "SELECT sc.id, sc.schedule_code, sc.visit_type, sc.end_time, sc.checkin_at, sc.customer_answer, sc.customer_answer_at,
+                jo.job_order_code, TRIM(CONCAT(w.first_name, ' ', w.last_name)) AS worker,
+                TRIM(CONCAT(c.first_name, ' ', c.last_name)) AS client
+         FROM schedules sc
+         LEFT JOIN job_orders jo ON jo.id = sc.job_order_id
+         LEFT JOIN users w ON w.id = sc.worker_user_id
+         LEFT JOIN users c ON c.id = COALESCE(sc.client_user_id, jo.client_user_id)
+         WHERE sc.end_time >= ? AND sc.end_time <= ? AND sc.prop_turn IS NULL AND sc.status_id IN (12, 13, 14)"
+    );
+    $st->execute([$since, (clone $now)->modify('+1 day')->format('Y-m-d H:i:s')]);
+    foreach ($st as $r) {
+        $what = $r['visit_type'] === 'ocular' ? 'ocular visit' : ($r['visit_type'] === 'progress' ? 'progress visit' : 'site visit');
+        $base = ['code' => $r['schedule_code'], 'link' => '/admin/scheduling', 'target_id' => (int)$r['id'],
+                 'subject' => $r['job_order_code'] ?: $r['schedule_code']];
+        if ($r['checkin_at']) {
+            $items[] = $base + ['key' => 'sv-in:' . $r['id'] . ':' . $r['checkin_at'], 'type' => 'visit_checkin', 'at' => $r['checkin_at'],
+                'who' => $r['worker'] ?: 'The worker', 'text' => 'checked in at the ' . $what . ' for'];
+        } elseif ($r['end_time'] <= $nowS) {
+            $items[] = $base + ['key' => 'sv-miss:' . $r['id'] . ':' . $r['end_time'], 'type' => 'visit_missed', 'at' => $r['end_time'],
+                'who' => $r['worker'] ?: 'The worker', 'text' => 'did not check in at the ' . $what . ' for'];
+        }
+        if ($r['customer_answer'] === 'no') {
+            $items[] = $base + ['key' => 'sv-no:' . $r['id'], 'type' => 'visit_denied', 'at' => $r['customer_answer_at'],
+                'who' => $r['client'] ?: 'The customer', 'text' => 'says the worker did not come to the ' . $what . ' for'];
+        }
+    }
 
     // Newest first, at most 50
     usort($items, fn($a, $b) => strcmp((string)$b['at'], (string)$a['at']));

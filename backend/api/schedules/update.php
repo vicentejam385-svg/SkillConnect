@@ -74,9 +74,19 @@ try {
         }
     }
 
+    // "Mark as done" needs proof: the worker must have checked in with a photo
+    if ($new['status_id'] === SV_COMPLETE && (int)$before['status_id'] !== SV_COMPLETE && empty($before['checkin_at']) && !$timeChanged) {
+        svFail('The worker hasn\'t checked in for this visit yet. A visit can only be marked as done after the worker checks in with a photo.');
+    }
+
     $pdo->prepare(
         "UPDATE schedules SET start_time = ?, end_time = ?, worker_user_id = ?, description = ?, visit_type = ?, status_id = ? WHERE id = ?"
     )->execute([$new['start_time'], $new['end_time'], $new['worker_user_id'], $new['description'], $new['visit_type'], $new['status_id'], $id]);
+    // New date or another worker: the old check-in and the customer's answer no longer apply
+    if ($timeChanged || $workerChanged) {
+        $pdo->prepare("UPDATE schedules SET checkin_at = NULL, checkin_photo = NULL, checkin_note = NULL, customer_answer = NULL, customer_answer_at = NULL WHERE id = ?")
+            ->execute([$id]);
+    }
     if ($wasAgreeing) {
         // Planned, cancelled or done: nobody needs to answer the date any more
         $pdo->prepare("UPDATE schedules SET prop_turn = NULL, prop_customer_ok = 1, prop_worker_ok = 1, prop_at = ? WHERE id = ?")

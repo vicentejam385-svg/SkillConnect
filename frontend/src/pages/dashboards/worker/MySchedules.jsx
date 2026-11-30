@@ -4,8 +4,9 @@ import { useNavigate } from 'react-router-dom'
 import {
   RefreshCw, CheckCircle2, AlertCircle, Calendar, X, Clock, User, FileText, Eye, CalendarClock,
   MapPin, Briefcase, Smartphone, ChevronDown, ClipboardCheck, Hammer, Hourglass, Check, CalendarDays, History,
+  Camera, ImagePlus, AlertTriangle,
 } from 'lucide-react'
-import { apiGet, apiPost } from '../../../utils/api'
+import api, { apiGet, apiPost } from '../../../utils/api'
 
 const ICON = { strokeWidth: 1.75 }
 const MIN_SKELETON_MS = 800
@@ -50,6 +51,8 @@ function visitPhase(v) {
   if (v.status === 'Cancelled') return 'Cancelled'
   if (v.waiting_for) return v.my_turn ? 'To confirm' : 'Waiting'
   if (v.status === 'Complete') return 'Done'
+  if (v.missed) return 'Missed'
+  if (v.checked_in) return 'Checked in'
   const s = toDate(v.start_time), e = toDate(v.end_time), now = new Date()
   if (e && now > e) return 'Past'
   if (s && now >= s) return 'Now'
@@ -64,6 +67,8 @@ const PHASE = {
   Cancelled: 'bg-red-50 text-red-700 ring-red-200',
   'To confirm': 'bg-amber-50 text-amber-700 ring-amber-200',
   Waiting:   'bg-slate-50 text-slate-600 ring-slate-200',
+  Missed:    'bg-red-50 text-red-700 ring-red-200',
+  'Checked in': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
 }
 const PhaseBadge = ({ name }) => (
   <span className={`inline-flex items-center px-2.5 py-1 rounded-full ring-1 ring-inset text-xs font-medium whitespace-nowrap ${PHASE[name] || PHASE.Past}`}>{name}</span>
@@ -138,6 +143,7 @@ export default function MySchedules() {
   const [open,    setOpen]    = useState(null)   // visit details
   const [moving,  setMoving]  = useState(null)   // visit to reschedule
   const [suggesting, setSuggesting] = useState(null)   // visit to suggest another date for
+  const [checking, setChecking] = useState(null)       // visit to check in at
 
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3800) }
 
@@ -264,6 +270,20 @@ export default function MySchedules() {
                         <DateAgreement visit={v} onSuggest={() => setSuggesting(v)}
                           onDone={(msg, type) => { showToast(msg, type); if (type !== 'error') load().catch(() => {}) }} />
                       )}
+                      {v.can_check_in && (
+                        <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl bg-emerald-50 ring-1 ring-emerald-200 p-3.5">
+                          <p className="flex-1 text-[13px] text-emerald-900">You’re at the site? Check in with a photo so the admin and the customer know you came.</p>
+                          <button onClick={() => setChecking(v)} className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-semibold">
+                            <Camera size={15} {...ICON} /> Check in
+                          </button>
+                        </div>
+                      )}
+                      {v.checked_in && (
+                        <p className="mt-3 flex items-center gap-1.5 text-xs text-emerald-700"><Check size={13} {...ICON} />Checked in at {fmtTime(v.checkin_at)}{v.customer_answer === 'yes' ? ' · the customer confirmed' : ''}</p>
+                      )}
+                      {v.missed && (
+                        <p className="mt-3 flex items-start gap-1.5 text-xs text-red-700"><AlertTriangle size={13} {...ICON} className="mt-px flex-shrink-0" />You didn’t check in before the visit ended. Please contact the admin.</p>
+                      )}
                       {Number(v.pending_requests) > 0 && (
                         <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-600"><Hourglass size={13} {...ICON} className="text-amber-500" />You asked to move this visit. Waiting for the admin.</p>
                       )}
@@ -310,6 +330,11 @@ export default function MySchedules() {
             <button onClick={() => setOpen(null)} className="h-9 px-4 rounded-lg border border-slate-200 bg-white text-[13px] font-medium text-slate-700 hover:bg-slate-50">Close</button>
           </div>
         </Modal>
+      )}
+
+      {checking && (
+        <CheckInModal visit={checking} onClose={() => setChecking(null)}
+          onSent={msg => { setChecking(null); showToast(msg); load().catch(() => {}) }} />
       )}
 
       {suggesting && (
@@ -525,6 +550,76 @@ function SuggestDateModal({ visit, onClose, onSent }) {
         <button onClick={send} disabled={busy} className="inline-flex items-center justify-center gap-2 h-9 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white text-[13px] font-semibold">
           {busy && <RefreshCw size={14} {...ICON} className="animate-spin" />}
           {busy ? 'Sending…' : 'Send to the customer'}
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+// ── Check in at the site visit (photo + short note) ────────────
+function CheckInModal({ visit, onClose, onSent }) {
+  const [photo, setPhoto] = useState(null)
+  const [preview, setPreview] = useState('')
+  const [note,  setNote]  = useState('')
+  const [error, setError] = useState(null)
+  const [busy,  setBusy]  = useState(false)
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview) }, [preview])
+
+  const pick = f => {
+    setError(null)
+    if (!f) return
+    if (!['image/jpeg', 'image/png'].includes(f.type)) return setError('Only JPG and PNG photos are allowed.')
+    if (f.size > 1024 * 1024) return setError('The photo is too big. The limit is 1 MB.')
+    setPhoto(f); setPreview(URL.createObjectURL(f))
+  }
+
+  const send = async () => {
+    if (!photo) return setError('Take or choose a photo of the site.')
+    if (note.trim().length < 5) return setError('Write a short note about the visit.')
+    setBusy(true); setError(null)
+    try {
+      const fd = new FormData()
+      fd.append('schedule_id', visit.id)
+      fd.append('note', note.trim())
+      fd.append('photo', photo)
+      const res = (await api.post('/api/schedules/checkin.php', fd, { headers: { 'Content-Type': 'multipart/form-data' } })).data
+      if (res?.success === false) throw new Error(res.error)
+      onSent(res?.message || 'Checked in.')
+    } catch (err) { setError(err?.response?.data?.error || err?.message || 'Could not check in.') }
+    setBusy(false)
+  }
+
+  return (
+    <Modal onClose={onClose}>
+      <ModalHeader icon={Camera} title="Check in" sub={`${typeLabel(visit.visit_type)} · ${fmtTime(visit.start_time)} – ${fmtTime(visit.end_time)}`} onClose={onClose} />
+      <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+        <div>
+          <p className="block text-xs font-medium text-slate-600 mb-1.5">Photo of the site</p>
+          <label className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-200 hover:border-emerald-400 bg-slate-50 cursor-pointer overflow-hidden min-h-[150px]">
+            {preview
+              ? <img src={preview} alt="Photo to upload" className="w-full max-h-60 object-cover" />
+              : <><ImagePlus size={26} {...ICON} className="text-slate-400" /><span className="text-[13px] text-slate-600">Take a photo or choose one</span><span className="text-xs text-slate-400">JPG or PNG, up to 1 MB</span></>}
+            <input type="file" accept="image/jpeg,image/png" capture="environment" className="sr-only" onChange={e => pick(e.target.files?.[0])} />
+          </label>
+        </div>
+        <div>
+          <label htmlFor="ci-note" className="block text-xs font-medium text-slate-600 mb-1.5">What did you check or find?</label>
+          <textarea id="ci-note" rows={3} maxLength={1000} value={note} onChange={e => setNote(e.target.value)}
+            placeholder="e.g. Measured the roof. 3 leaks near the kitchen."
+            className={`${inputCls} h-auto py-2.5 resize-none`} />
+        </div>
+        <p className="text-xs text-slate-500">The customer will be asked to confirm that you came.</p>
+        {error && (
+          <p className="flex items-center gap-1.5 text-xs text-red-600 bg-red-50 ring-1 ring-red-200 rounded-lg px-3 py-2">
+            <AlertCircle size={13} {...ICON} className="flex-shrink-0" /> {error}
+          </p>
+        )}
+      </div>
+      <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex gap-3 justify-end">
+        <button onClick={onClose} disabled={busy} className="h-9 px-4 rounded-lg border border-slate-200 bg-white text-[13px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
+        <button onClick={send} disabled={busy} className="inline-flex items-center justify-center gap-2 h-9 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white text-[13px] font-semibold">
+          {busy ? <RefreshCw size={14} {...ICON} className="animate-spin" /> : <Camera size={15} {...ICON} />}
+          {busy ? 'Checking in…' : 'Check in'}
         </button>
       </div>
     </Modal>

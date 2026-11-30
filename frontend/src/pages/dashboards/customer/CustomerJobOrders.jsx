@@ -211,7 +211,7 @@ const VISIT_LABEL = { ocular: 'Site visit (ocular inspection)', progress: 'Progr
 function visitsFor(visits, jobId) {
   const now = new Date()
   return visits.filter(v => String(v.job_order_id) === String(jobId) && (
-    v.waiting_for || (v.status === 'Scheduled' && new Date(String(v.end_time).replace(' ', 'T')) >= now)
+    v.waiting_for || v.can_confirm || (v.status === 'Scheduled' && new Date(String(v.end_time).replace(' ', 'T')) >= now)
   ))
 }
 
@@ -248,6 +248,9 @@ function VisitCard({ visit, onDone }) {
     } catch (e) { onDone(e.message || 'Something went wrong. Please try again.', 'error') }
     setBusy(null)
   }
+
+  // After the visit: "Did the worker visit your place?"
+  if (visit.can_confirm) return <VisitCheck visit={visit} onDone={onDone} />
 
   const planned = !visit.waiting_for
   const myTurn  = visit.my_turn
@@ -301,6 +304,45 @@ function VisitCard({ visit, onDone }) {
                 : <button onClick={() => send('escalate')} disabled={!!busy} className={btnSmSecondary}>{busy === 'escalate' ? 'Sending…' : 'Let the admin choose'}</button>}
             </div>
           ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── Did the worker really come? (asked after the worker checks in, or after the visit time) ──
+function VisitCheck({ visit, onDone }) {
+  const [busy, setBusy] = useState(null)
+  const label = VISIT_LABEL[visit.visit_type] || 'Site visit'
+  const answer = async (a) => {
+    setBusy(a)
+    try {
+      const res = await apiPost('/api/schedules/confirm-visit.php', { schedule_id: visit.id, answer: a })
+      if (res?.success === false) throw new Error(res.error)
+      onDone(res?.message || 'Thank you!', 'success')
+    } catch (e) { onDone(e?.response?.data?.error || e.message || 'Something went wrong. Please try again.', 'error') }
+    setBusy(null)
+  }
+  return (
+    <div className="mt-4 rounded-xl p-3.5 sm:p-4 ring-1 bg-emerald-50/70 ring-emerald-200">
+      <div className="flex items-start gap-3">
+        <span className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ring-1 bg-white text-emerald-600 ring-emerald-200">
+          <CalendarCheck size={17} {...ICON} />
+        </span>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-semibold text-emerald-900">Did {visit.worker_name || 'our worker'} visit your place?</p>
+          <p className="text-[13px] mt-0.5 text-emerald-800">
+            {label} · {fmtDate(visit.start_time, { weekday: 'long', month: 'long', day: 'numeric' })} · {fmtTime(visit.start_time)} – {fmtTime(visit.end_time)}
+          </p>
+          <p className="text-xs mt-1.5 text-emerald-800/80">Your answer helps us make sure every visit really happens.</p>
+          <div className="flex flex-col sm:flex-row gap-2 mt-3.5">
+            <button onClick={() => answer('yes')} disabled={!!busy} className={btnSmPrimary}>
+              {busy === 'yes' ? <RefreshCw size={14} {...ICON} className="animate-spin" /> : <CheckCircle2 size={15} {...ICON} />}Yes, the worker came
+            </button>
+            <button onClick={() => answer('no')} disabled={!!busy} className={btnSmSecondary}>
+              {busy === 'no' && <RefreshCw size={14} {...ICON} className="animate-spin" />}No, nobody came
+            </button>
+          </div>
         </div>
       </div>
     </div>

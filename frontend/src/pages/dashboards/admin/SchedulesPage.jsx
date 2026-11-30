@@ -4,8 +4,11 @@ import {
   CalendarDays, CalendarClock, Plus, Search, CheckCircle2, AlertCircle, X, ChevronLeft, ChevronRight,
   ChevronDown, Clock, HardHat, User, Briefcase, Loader2, RotateCcw, Info, MapPin, Pencil, Ban,
   ClipboardCheck, Eye, Smartphone, FileText, CalendarX2, Hourglass, History,
+  Camera, ThumbsUp, ThumbsDown, AlertTriangle,
 } from 'lucide-react'
 import { apiGet, apiPost, apiPut } from '../../../utils/api'
+
+const HOST = 'https://saddlebrown-swan-877763.hostingersite.com'
 import { createPortal } from 'react-dom'
 
 const ICON = { strokeWidth: 1.75 }
@@ -115,6 +118,12 @@ const WAITING = {
   admin:    ['Pick the date',        'bg-amber-50 text-amber-700 ring-amber-200', 'bg-amber-500'],
 }
 function VisitBadge({ visit }) {
+  // No check-in by the end of the visit time
+  if (visit.missed) return (
+    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md ring-1 ring-inset text-xs font-medium whitespace-nowrap bg-red-50 text-red-700 ring-red-200">
+      <span className="w-1.5 h-1.5 rounded-full bg-red-500" />Missed
+    </span>
+  )
   const w = visit.waiting_for && WAITING[visit.waiting_for]
   if (!w) return <StatusBadge status={visit.status} />
   return (
@@ -125,6 +134,41 @@ function VisitBadge({ visit }) {
 }
 const WHO = { system: 'SkillConnect', customer: 'Customer', worker: 'Worker', admin: 'Admin' }
 const ACTION = { propose: 'proposed', accept: 'accepted', counter: 'suggested', escalate: 'asked the admin to decide', final: 'set the final date' }
+
+// ── Proof of the visit: worker check-in (photo + note) and the customer's answer ──
+function VisitProof({ visit }) {
+  const answer = visit.customer_answer
+  return (
+    <div className="rounded-xl border border-slate-200 overflow-hidden">
+      <p className="px-4 py-2.5 bg-slate-50 border-b border-slate-100 text-xs font-semibold text-slate-600 uppercase tracking-wide">Proof of visit</p>
+      <div className="px-4 py-3 space-y-3 text-sm">
+        {visit.checked_in ? (
+          <div className="flex gap-3">
+            {visit.checkin_photo && (
+              <a href={`${HOST}/${visit.checkin_photo}`} target="_blank" rel="noreferrer" className="flex-shrink-0">
+                <img src={`${HOST}/${visit.checkin_photo}`} alt="Photo taken at the site" className="w-20 h-20 rounded-lg object-cover ring-1 ring-slate-200" loading="lazy" />
+              </a>
+            )}
+            <div className="min-w-0">
+              <p className="flex items-center gap-1.5 font-medium text-emerald-700"><Camera size={15} {...ICON} />Worker checked in</p>
+              <p className="text-xs text-slate-500 mt-0.5">{fmtDate(parseDT(visit.checkin_at), { month: 'short', day: 'numeric' })}, {fmtTime(parseDT(visit.checkin_at))}</p>
+              {visit.checkin_note && <p className="text-slate-700 mt-1.5 whitespace-pre-line break-words">{visit.checkin_note}</p>}
+            </div>
+          </div>
+        ) : visit.missed ? (
+          <p className="flex items-start gap-1.5 text-red-700"><AlertTriangle size={15} {...ICON} className="mt-0.5 flex-shrink-0" />Missed: the worker didn’t check in by {fmtTime(visit._end)}. Contact the worker, then edit the date or cancel the visit.</p>
+        ) : (
+          <p className="flex items-start gap-1.5 text-slate-500"><Clock size={15} {...ICON} className="mt-0.5 flex-shrink-0" />Not checked in yet. The worker can check in with a photo from 1 hour before the visit until {fmtTime(visit._end)}.</p>
+        )}
+        <div className="pt-3 border-t border-slate-100">
+          {answer === 'yes' ? <p className="flex items-center gap-1.5 text-emerald-700"><ThumbsUp size={15} {...ICON} />Customer confirmed the worker came</p>
+            : answer === 'no' ? <p className="flex items-center gap-1.5 text-red-700 font-medium"><ThumbsDown size={15} {...ICON} />Customer says the worker did not come</p>
+            : <p className="flex items-center gap-1.5 text-slate-500"><Hourglass size={15} {...ICON} />Customer hasn’t confirmed yet</p>}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 function EmptyState({ icon: Icon, title, text, action }) {
   return (
@@ -537,6 +581,7 @@ function VisitDetails({ visit, onClose, onEdit, onStatus, onOpenJob, onFinal, on
             </div>
           ))}
         </dl>
+        {!agreeing && visit.status !== 'Cancelled' && <VisitProof visit={visit} />}
         {(visit.proposals || []).length > 1 && (
           <div>
             <p className="text-sm font-medium text-slate-900 mb-2 flex items-center gap-1.5"><History size={15} {...ICON} className="text-slate-400" />Date history</p>
@@ -584,7 +629,9 @@ function VisitDetails({ visit, onClose, onEdit, onStatus, onOpenJob, onFinal, on
             {!legacy && <button onClick={onEdit} className={btnSecondary}><Pencil size={15} {...ICON} />Edit</button>}
             {agreeing
               ? <button onClick={() => setConfirm('final')} className={btnPrimary}><CalendarDays size={16} {...ICON} />Set final date</button>
-              : <button onClick={() => setConfirm('complete')} className={btnPrimary}><CheckCircle2 size={16} {...ICON} />Mark as done</button>}
+              : <button onClick={() => setConfirm('complete')} disabled={!visit.checked_in}
+                  title={visit.checked_in ? undefined : 'The worker has to check in with a photo first'}
+                  className={`${btnPrimary} disabled:opacity-50 disabled:cursor-not-allowed`}><CheckCircle2 size={16} {...ICON} />Mark as done</button>}
           </div>
         ) : (
           <div className="flex flex-wrap gap-2 justify-end">
