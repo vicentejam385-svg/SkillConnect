@@ -10,6 +10,7 @@ import {
 import { apiGet, apiPost } from '../../../utils/api'
 import { createPortal } from 'react-dom'
 import { getMunicipalitiesByProvince, getBarangaysByMunicipality } from '@aivangogh/ph-address'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 
@@ -760,8 +761,8 @@ export default function ContactsPage() {
     setErrors(e => { const n = { ...e }; Object.keys(patch).forEach(k => { n[k] = undefined }); return n })
   }
 
-  const load = useCallback(async () => {
-    setLoading(true)
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true)
     try {
       const [cData, joData] = await Promise.all([
         apiGet('/api/contacts/list.php',   { per_page: 500 }),
@@ -769,11 +770,12 @@ export default function ContactsPage() {
       ])
       setContacts((cData.contacts || []).filter(c => c.type === 'client' || c.type === 'organisation'))
       setJobOrders(joData.job_orders || [])
-    } catch { showToast('Failed to load contacts.', 'error') }
+    } catch { if (!quiet) showToast('Failed to load contacts.', 'error') }
     setLoading(false)
   }, [])
 
   useEffect(() => { load() }, [load])
+  useAutoRefresh(() => load(true))   // new data shows up without refreshing the tab
   useEffect(() => { setPage(1) }, [search, typeFilter, statusFilter, perPage])
 
   // Job orders per contact

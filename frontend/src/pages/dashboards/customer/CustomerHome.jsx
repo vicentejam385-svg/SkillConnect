@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ClipboardList, CheckCircle2, Clock, Hammer, ArrowRight, CalendarCheck, Flag, ChevronRight, MapPin } from 'lucide-react'
 import { apiGet } from '../../../utils/api'
 import { ICON, MIN_SKELETON_MS, Skel, StatusBadge, EmptyState, getCustomerInfo, fmtDate, fmtTime } from './CustomerUI'
+import { startAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const greeting = () => {
   const h = new Date().getHours()
@@ -37,7 +38,8 @@ export default function CustomerHome() {
       if (alive) setLoading(false)
     }
     load()
-    return () => { alive = false }
+    const stop = startAutoRefresh(load)   // new data shows up without refreshing the tab
+    return () => { alive = false; stop() }
   }, [])
 
   const total     = jobOrders.length

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { apiGet } from '../../../utils/api'
 import { createPortal } from 'react-dom'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 const API = 'https://saddlebrown-swan-877763.hostingersite.com/backend/api'
@@ -368,16 +369,17 @@ export default function LicensesPage() {
 
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3500) }
 
-  const load = useCallback(async () => {
-    setLoading(true)
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true)
     try {
       const lData = await apiGet('/api/licenses/list.php', { per_page: 500 })
       setLicenses(lData.licenses || [])
-    } catch { showToast('Failed to load licenses.', 'error') }
+    } catch { if (!quiet) showToast('Failed to load licenses.', 'error') }
     setLoading(false)
   }, [])
 
   useEffect(() => { load() }, [load])
+  useAutoRefresh(() => load(true))   // new data shows up without refreshing the tab
   useEffect(() => { setPage(1) }, [search, filterStatus, filterDoc, perPage])
 
   // View = open the file AND (the first time) read its expiry date automatically

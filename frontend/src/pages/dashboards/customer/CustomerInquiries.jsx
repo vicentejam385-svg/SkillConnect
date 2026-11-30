@@ -9,6 +9,7 @@ import {
   ICON, MIN_SKELETON_MS, Skel, Toast, useToast, Modal, ModalHeader, PageHeader, EmptyState, Pill,
   inputCls, labelCls, btnPrimary, btnSecondary, btnSmSecondary, fmtDate, getCustomerInfo,
 } from './CustomerUI'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 // Customer-friendly names and colors for the inquiry statuses
 const STATUS = {
@@ -137,7 +138,7 @@ export default function CustomerInquiriesPage() {
       // and the work continues under My job orders
       setInquiries((data.inquiries || []).filter(i => !['Won', 'Converted'].includes(i.status)))
     } catch {
-      showToast('Could not load your inquiries.', 'error')
+      if (!quiet) showToast('Could not load your inquiries.', 'error')
     }
     if (!quiet) {
       const wait = MIN_SKELETON_MS - (Date.now() - started)
@@ -147,6 +148,7 @@ export default function CustomerInquiriesPage() {
   }
 
   useEffect(() => { loadInquiries() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useAutoRefresh(() => loadInquiries(true))   // new data shows up without refreshing the tab
 
   // Opened from the dashboard's "New inquiry" button
   useEffect(() => {

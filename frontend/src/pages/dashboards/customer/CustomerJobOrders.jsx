@@ -11,6 +11,7 @@ import {
   ICON, MIN_SKELETON_MS, Skel, Toast, useToast, Modal, ModalHeader, PageHeader, EmptyState, StatusBadge,
   inputCls, btnSecondary, btnSmPrimary, btnSmSecondary, fmtDate, fmtTime, ymd, isWeekend,
 } from './CustomerUI'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const HOST = 'https://saddlebrown-swan-877763.hostingersite.com'
 
@@ -43,7 +44,7 @@ export default function CustomerJobOrdersPage() {
       setJobOrders(data.job_orders || [])
       setVisits(vData.schedules || [])
     } catch {
-      showToast('Could not load your job orders.', 'error')
+      if (!quiet) showToast('Could not load your job orders.', 'error')
     }
     if (!quiet) {
       const wait = MIN_SKELETON_MS - (Date.now() - started)
@@ -53,6 +54,7 @@ export default function CustomerJobOrdersPage() {
   }
 
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useAutoRefresh(() => load(true))   // new data shows up without refreshing the tab
 
   const counts = useMemo(() => Object.fromEntries(FILTERS.map(f => [f.key, f.match ? jobOrders.filter(j => f.match(j.status)).length : jobOrders.length])), [jobOrders])
 

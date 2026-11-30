@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../../context/AuthContext'
 import { apiGet, BASE_URL } from '../../../utils/api'
+import { startAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 
@@ -313,6 +314,7 @@ export default function WorkerHome() {
       }
     }
     load()
+    return startAutoRefresh(load)   // new data shows up without refreshing the tab
   }, [])
 
   const now = new Date()

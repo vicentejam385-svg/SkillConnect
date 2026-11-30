@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
 import { validatePassword } from '../../../utils/validators'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 
@@ -319,12 +320,13 @@ export default function WorkerAccessPage() {
   const [toast,        setToast]        = useState(null)
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3000) }
 
-  const load = async () => {
+  const load = async (quiet = false) => {
     try { const d = await apiGet('/api/workers/list.php'); setWorkers(d.workers || []) }
-    catch { showToast('Failed to load workers.', 'error') }
+    catch { if (!quiet) showToast('Failed to load workers.', 'error') }
     setLoading(false)
   }
   useEffect(() => { load() }, [])
+  useAutoRefresh(() => load(true))   // new data shows up without refreshing the tab
   useEffect(() => { setPage(1) }, [search, filterStatus, perPage])
 
   const statuses = useMemo(() => {

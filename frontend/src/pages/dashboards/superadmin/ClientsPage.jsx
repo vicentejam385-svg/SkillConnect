@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
 import { validatePassword } from '../../../utils/validators'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 
@@ -319,15 +320,16 @@ export default function ClientsPage() {
   const [toast,        setToast]        = useState(null)
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3000) }
 
-  const load = async () => {
-    setLoading(true)
+  const load = async (quiet = false) => {
+    if (!quiet) setLoading(true)
     try {
       const d = await apiGet('/api/contacts/list.php?type=client')
       setClients(d.clients ?? d.contacts ?? [])
-    } catch { setClients([]); showToast('Failed to load clients.', 'error') }
+    } catch { if (!quiet) { setClients([]); showToast('Failed to load clients.', 'error') } }
     finally { setLoading(false) }
   }
   useEffect(() => { load() }, [])
+  useAutoRefresh(() => load(true))   // new data shows up without refreshing the tab
   useEffect(() => { setPage(1) }, [search, filterStatus, perPage])
 
   const rows = useMemo(() => clients.map(c => ({

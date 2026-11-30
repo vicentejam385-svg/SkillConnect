@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../../context/AuthContext'
 import { apiGet } from '../../../utils/api'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 const HOST = 'https://saddlebrown-swan-877763.hostingersite.com'
@@ -275,6 +276,7 @@ export default function MyJobOrders() {
       .catch(err => console.error('MyJobOrders error:', err))
       .finally(() => setTimeout(() => setLoading(false), Math.max(0, MIN_SKELETON_MS - (Date.now() - t0))))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useAutoRefresh(() => loadJobs())   // new data shows up without refreshing the tab
 
   // Load progress photos for all jobs
   useEffect(() => {

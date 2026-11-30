@@ -6,9 +6,10 @@ import {
   CalendarClock, Clock,
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
+import { AUTO_REFRESH_MS } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
-const POLL_MS = 60000
+const POLL_MS = AUTO_REFRESH_MS   // new messages show up without refreshing the tab
 
 const styles = `
   .sc-page, .sc-page h1, .sc-page h2, .sc-page h3 {

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ShieldCheck, HardHat, Contact, ArrowRight, ArrowUpRight, Users } from 'lucide-react'
 import { apiGet } from '../../../utils/api'
+import { startAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 
@@ -164,21 +165,24 @@ export default function SAHome() {
   const [loading,       setLoading]       = useState({ stats: true, admins: true, workers: true })
 
   useEffect(() => {
+    const load = () => Promise.all([
     apiGet('/api/users/stats.php').then(data => {
       if (data.success) setStats({
         admin_users: Number(data.admin_users) || 0,
         workers:     Number(data.workers) || 0,
         contacts:    Number(data.contacts) || 0,
       })
-    }).catch(() => {}).finally(() => setLoading(l => ({ ...l, stats: false })))
-
+    }).catch(() => {}).finally(() => setLoading(l => ({ ...l, stats: false }))),
     apiGet('/api/users/list.php').then(d => {
       setRecentAdmins((d.users || []).slice(0, 6))
-    }).catch(() => {}).finally(() => setLoading(l => ({ ...l, admins: false })))
+    }).catch(() => {}).finally(() => setLoading(l => ({ ...l, admins: false }))),
 
     apiGet('/api/workers/list.php').then(d => {
       setRecentWorkers((d.workers || []).slice(0, 6))
-    }).catch(() => {}).finally(() => setLoading(l => ({ ...l, workers: false })))
+    }).catch(() => {}).finally(() => setLoading(l => ({ ...l, workers: false }))),
+    ])
+    load()
+    return startAutoRefresh(load)   // new data shows up without refreshing the tab
   }, [])
 
   const cards = [

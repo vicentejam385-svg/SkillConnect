@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
 import { createPortal } from 'react-dom'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 
@@ -342,8 +343,8 @@ export default function ConfigPage() {
 
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3000) }
 
-  const load = useCallback(async () => {
-    setLoading(true)
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true)
     try {
       const [sData, oData, wData, joData] = await Promise.all([
         apiGet('/api/config/specializations.php'),
@@ -355,11 +356,12 @@ export default function ConfigPage() {
       setOrgTypes(oData.contract_types || oData.data || oData.org_types || [])
       setWorkers(wData.workers || [])
       setJobOrders(joData.job_orders || [])
-    } catch { showToast('Failed to load configuration.', 'error') }
+    } catch { if (!quiet) showToast('Failed to load configuration.', 'error') }
     setLoading(false)
   }, [])
 
   useEffect(() => { load() }, [load])
+  useAutoRefresh(() => load(true))   // new data shows up without refreshing the tab
   useEffect(() => { setQuery('') }, [activeTab])
 
   const section = SECTIONS.find(s => s.key === activeTab)

@@ -6,18 +6,23 @@ import {
   User, FileText, CheckCircle2, XCircle,
 } from 'lucide-react'
 import api, { apiGet } from '../../../utils/api'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ENDPOINT = '/api/audit-logs/index.php'
 const ICON = { strokeWidth: 1.75 }
 
 const ACTIONS = [
-  'PASSWORD_CHANGE', 'PASSWORD_RESET',
+  'LOGIN', 'LOGOUT', 'LOGIN_FAILED', 'PASSWORD_CHANGE', 'PASSWORD_RESET',
   'CREATE', 'UPDATE', 'DELETE', 'STATUS_CHANGE', 'ROLE_CHANGE', 'ACCESS_DENIED', 'EXPORT',
 ]
-const MODULES = [
-  'Auth', 'Admin Users', 'Workers Access', 'Client Access',
-  'Inquiries', 'Job Orders', 'Schedules', 'Licenses', 'System',
-]
+// Saved module name -> the page name used in the website menu
+const MODULE_LABEL = {
+  'Auth': 'Sign-in', 'Admin Users': 'Admin users', 'Workers Access': 'Workers', 'Client Access': 'Contacts',
+  'Inquiries': 'Inquiries', 'Job Orders': 'Job orders', 'Schedules': 'Site visits', 'Licenses': 'Licenses',
+  'Configuration': 'Configuration', 'System': 'System',
+}
+const MODULES = Object.keys(MODULE_LABEL)
+const moduleLabel = m => MODULE_LABEL[m] || m || '—'
 
 // ── Local styles (same as the admin pages) ─────────────────────
 const styles = `
@@ -73,18 +78,44 @@ const prettyAction = (s = '') => {
   const t = s.split('_').map(w => w.toLowerCase()).join(' ')
   return t.charAt(0).toUpperCase() + t.slice(1)
 }
-const prettyField = (s = '') => { const t = s.replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1) }
+// Readable names for the fields saved in old/new values (newer website features included)
+const FIELD_LABEL = {
+  contract_type_id: 'Contract type', contract_type: 'Contract type', start_date: 'Start date', end_date: 'End date',
+  worker: 'Worker', worker_user_id: 'Worker', worker_contact_id: 'Worker', client: 'Client', client_contact_id: 'Client',
+  inquiry_id: 'Linked inquiry', schedule_id: 'Site visit', user_id: 'Linked account', status_id: 'Status',
+  middle_name: 'Middle name', first_name: 'First name', last_name: 'Last name', mobile: 'Mobile number',
+  customer_answer: 'Customer answer', customer_answer_at: 'Answered on', email_status: 'Email', sms_status: 'SMS',
+  respond_expires_at: 'Answer link expires', offers_sent: 'Offers sent', emails_sent: 'Emails sent',
+  offered_at: 'Offered on', accepted_at: 'Accepted on', finished_at: 'Finished on', assigned_by: 'Assigned by',
+  ai_scan_result: 'AI scan result', expiry_date: 'Expiry date', file_path: 'License file',
+  specialization_id: 'Specialization', min_contract_type_id: 'Shortest contract', max_contract_type_id: 'Longest contract',
+  last_login_at: 'Last sign-in', is_admin: 'Admin access', visit_type: 'Type of visit', visit_date: 'Visit date',
+}
+const prettyField = (s = '') => { if (FIELD_LABEL[s]) return FIELD_LABEL[s]; const t = s.replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1) }
+// "Updated job order JO00032 (contract_type_id, start_date)" -> "(contract type, start date)"
+const prettyDesc = (d = '') => String(d || '').replace(/\(([a-z_]+(?:, [a-z_]+)*)\)/g, (m, list) =>
+  '(' + list.split(', ').map(f => prettyField(f).toLowerCase()).join(', ') + ')')
 const isEmpty = v => v === null || v === undefined || v === ''
+// Contract type IDs -> names (filled once the page loads the list)
+const CONTRACT_NAMES = {}
+const ID_FIELDS = { contract_type_id: CONTRACT_NAMES, min_contract_type_id: CONTRACT_NAMES, max_contract_type_id: CONTRACT_NAMES }
 const valueText = v => isEmpty(v) ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v)
+const fieldValue = (field, v) => (!isEmpty(v) && ID_FIELDS[field]?.[String(v)]) || v
 
-function parseDT(s) { if (!s) return null; const d = new Date(String(s).replace(' ', 'T')); return isNaN(d) ? null : d }
+// created_at is saved in UTC by the database -> read it as UTC so it shows Philippine time
+function parseDT(s) {
+  if (!s) return null
+  const t = String(s).trim().replace(' ', 'T')
+  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(t) ? t : t + 'Z')
+  return isNaN(d) ? null : d
+}
 function fmtDate(s) {
   const d = parseDT(s)
-  return d ? d.toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'
+  return d ? d.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric' }) : '—'
 }
 function fmtTime(s) {
   const d = parseDT(s)
-  return d ? d.toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' }) : ''
+  return d ? d.toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit' }) : ''
 }
 function timeAgo(s) {
   const d = parseDT(s); if (!d) return ''
@@ -105,7 +136,7 @@ function getChanges(log) {
   }
   const oldV = parse(log.old_values), newV = parse(log.new_values)
   const keys = Array.from(new Set([...Object.keys(oldV ?? {}), ...Object.keys(newV ?? {})]))
-  return keys.map(k => ({ field: k, old: oldV?.[k], new: newV?.[k] }))
+  return keys.map(k => ({ field: k, old: fieldValue(k, oldV?.[k]), new: fieldValue(k, newV?.[k]) }))
 }
 const MAX_FIELDS = 3
 
@@ -154,7 +185,7 @@ function ValueChip({ value, tone }) {
 
 function ChangeList({ log, onMore }) {
   const all = getChanges(log)
-  if (!all.length) return <span className="text-slate-400 text-sm">{log.description || 'No field changes'}</span>
+  if (!all.length) return <span className="text-slate-400 text-sm">{prettyDesc(log.description) || 'No field changes'}</span>
   const shown = all.slice(0, MAX_FIELDS)
   const extra = all.length - shown.length
   return (
@@ -235,8 +266,8 @@ function DetailModal({ log, onClose }) {
   const changes = getChanges(log)
   const rows = [
     { icon: Clock,    label: 'When',        value: `${fmtDate(log.created_at)} at ${fmtTime(log.created_at)}` },
-    { icon: Layers,   label: 'Module',      value: log.module },
-    { icon: FileText, label: 'Description', value: log.description },
+    { icon: Layers,   label: 'Module',      value: moduleLabel(log.module) },
+    { icon: FileText, label: 'Description', value: prettyDesc(log.description) },
     { icon: Target,   label: 'Target',      value: log.target_label ? `${log.target_label}${log.target_type ? ` (${log.target_type})` : ''}` : null },
   ]
 
@@ -349,10 +380,9 @@ export default function AuditLogsPage() {
     return p
   }, [group, filters])
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (quiet = false) => {
     const id = ++reqId.current
-    setLoading(true)
-    setError('')
+    if (!quiet) { setLoading(true); setError('') }
     try {
       const res = await apiGet(ENDPOINT, { ...buildParams(), page, per_page: perPage })
       if (id !== reqId.current) return
@@ -360,7 +390,7 @@ export default function AuditLogsPage() {
       setRows(res.data.rows)
       setPagination(res.data.pagination)
     } catch (err) {
-      if (id !== reqId.current) return
+      if (id !== reqId.current || quiet) return
       setError(err?.response?.data?.error || err.message || 'Failed to load audit logs.')
       setRows([])
     } finally {
@@ -369,6 +399,15 @@ export default function AuditLogsPage() {
   }, [buildParams, page, perPage])
 
   useEffect(() => { load() }, [load])
+  useAutoRefresh(() => load(true))   // new data shows up without refreshing the tab
+
+  // Contract type names, so changes show "1 Month" instead of an ID number
+  const [, setNamesReady] = useState(false)
+  useEffect(() => {
+    apiGet('/api/config/contract-types.php')
+      .then(d => { (d.contract_types || d.data || []).forEach(c => { CONTRACT_NAMES[String(c.id)] = c.name }); setNamesReady(true) })
+      .catch(() => {})
+  }, [])
 
   const updateFilter = (key, value) => { setFilters(f => ({ ...f, [key]: value })); setPage(1) }
   const clearFilters = () => { setSearch(''); setFilters(EMPTY_FILTERS); setPage(1) }
@@ -451,7 +490,7 @@ export default function AuditLogsPage() {
             </SelectBox>
             <SelectBox value={filters.module} onChange={v => updateFilter('module', v)} className="lg:w-40" label="Module">
               <option value="">All modules</option>
-              {MODULES.map(m => <option key={m} value={m}>{m}</option>)}
+              {MODULES.map(m => <option key={m} value={m}>{MODULE_LABEL[m]}</option>)}
             </SelectBox>
             <SelectBox value={filters.status} onChange={v => updateFilter('status', v)} className="lg:w-36" label="Result">
               <option value="">All results</option>
@@ -507,7 +546,7 @@ export default function AuditLogsPage() {
                   </div>
                   <div className="mt-3 flex items-center gap-2 flex-wrap">
                     <ActionBadge action={r.action} />
-                    <span className="text-xs text-slate-500">{r.module}</span>
+                    <span className="text-xs text-slate-500">{moduleLabel(r.module)}</span>
                     {r.status === 'failed' && <ResultBadge status="failed" />}
                   </div>
                   <div className="mt-3"><ChangeList log={r} onMore={() => setSelected(r)} /></div>
@@ -515,65 +554,47 @@ export default function AuditLogsPage() {
               ))}
             </ul>
 
-                        {/* Desktop */}
+            {/* Desktop */}
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs text-slate-500 bg-slate-50/80 border-b border-slate-100">
-                    {['User', 'Action', 'Field name', 'Old value', 'New value', 'Time stamp', ''].map((h, i) => (
-                      <th key={i} className={`px-5 py-2.5 font-medium whitespace-nowrap ${i === 6 ? 'text-right' : ''}`}>{h}</th>
-                    ))}
+                    <th className="px-5 py-2.5 font-medium">User</th>
+                    <th className="px-5 py-2.5 font-medium">Action</th>
+                    <th className="px-5 py-2.5 font-medium">Changes</th>
+                    <th className="px-5 py-2.5 font-medium">When</th>
+                    <th className="px-5 py-2.5 font-medium text-right">Details</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {rows.map((r, i) => {
-                    const all   = getChanges(r)
-                    const shown = all.slice(0, MAX_FIELDS)
-                    const extra = all.length - shown.length
-                    const Line  = ({ children }) => <div className="h-7 flex items-center min-w-0">{children}</div>
-                    const dash  = <Line><span className="text-slate-300">—</span></Line>
-                    return (
-                      <tr key={r.id} className="sc-rise hover:bg-slate-50/70 transition-colors align-top" style={{ animationDelay: `${i * 15}ms` }}>
-                        <td className="px-5 py-3.5">
-                          <div className="flex items-center gap-3">
-                            <Avatar name={r.actor_name} />
-                            <span className="min-w-0">
-                              <span className="block font-medium text-slate-900 whitespace-nowrap">{r.actor_name}</span>
-                              <span className="block text-xs text-slate-500">{ROLE_LABEL[r.actor_type] ?? r.actor_type}</span>
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-5 py-3.5">
-                          <div className="flex flex-col items-start gap-1">
-                            <ActionBadge action={r.action} />
-                            <span className="text-xs text-slate-500">{r.module}</span>
-                            {r.status === 'failed' && <ResultBadge status="failed" />}
-                          </div>
-                        </td>
-                        <td className="px-5 py-3.5">
-                          {all.length === 0 ? dash : shown.map(c => (
-                            <Line key={c.field}><span className="text-xs font-medium text-slate-700 truncate" title={c.field}>{prettyField(c.field)}</span></Line>
-                          ))}
-                          {extra > 0 && <Line><button onClick={() => setSelected(r)} className="text-xs font-medium text-emerald-700 hover:text-emerald-800">+{extra} more</button></Line>}
-                        </td>
-                        <td className="px-5 py-3.5">
-                          {all.length === 0 ? dash : shown.map(c => <Line key={c.field}><ValueChip value={c.old} tone="old" /></Line>)}
-                          {extra > 0 && <Line />}
-                        </td>
-                        <td className="px-5 py-3.5">
-                          {all.length === 0 ? dash : shown.map(c => <Line key={c.field}><ValueChip value={c.new} tone="new" /></Line>)}
-                          {extra > 0 && <Line />}
-                        </td>
-                        <td className="px-5 py-3.5 whitespace-nowrap">
-                          <p className="text-slate-700 tabular-nums">{fmtDate(r.created_at)} · {fmtTime(r.created_at)}</p>
-                          <p className="text-xs text-slate-500 tabular-nums">{r.log_code}</p>
-                        </td>
-                        <td className="px-5 py-3.5 text-right">
-                          <button onClick={() => setSelected(r)} className={rowBtn}><Eye size={14} {...ICON} /> View</button>
-                        </td>
-                      </tr>
-                    )
-                  })}
+                  {rows.map((r, i) => (
+                    <tr key={r.id} className="sc-rise hover:bg-slate-50/70 transition-colors align-top" style={{ animationDelay: `${i * 15}ms` }}>
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-3">
+                          <Avatar name={r.actor_name} />
+                          <span className="min-w-0">
+                            <span className="block font-medium text-slate-900 whitespace-nowrap">{r.actor_name}</span>
+                            <span className="block text-xs text-slate-500">{ROLE_LABEL[r.actor_type] ?? r.actor_type}</span>
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <div className="flex flex-col items-start gap-1">
+                          <ActionBadge action={r.action} />
+                          <span className="text-xs text-slate-500">{moduleLabel(r.module)}</span>
+                          {r.status === 'failed' && <ResultBadge status="failed" />}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5 max-w-[420px]"><ChangeList log={r} onMore={() => setSelected(r)} /></td>
+                      <td className="px-5 py-3.5 whitespace-nowrap">
+                        <p className="text-slate-700 tabular-nums">{fmtDate(r.created_at)}</p>
+                        <p className="text-xs text-slate-500 tabular-nums">{fmtTime(r.created_at)} · {r.log_code}</p>
+                      </td>
+                      <td className="px-5 py-3.5 text-right">
+                        <button onClick={() => setSelected(r)} className={rowBtn}><Eye size={14} {...ICON} /> View</button>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

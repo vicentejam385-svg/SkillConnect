@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import api, { apiGet, apiPost } from '../../../utils/api'
 import { DEMO_MODE } from '../../../utils/demo'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 const MIN_SKELETON_MS = 800
@@ -157,6 +158,7 @@ export default function MySchedules() {
     load().catch(() => showToast('Could not load your schedule.', 'error'))
       .finally(() => setTimeout(() => setLoading(false), Math.max(0, MIN_SKELETON_MS - (Date.now() - t0))))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useAutoRefresh(() => load())   // new data shows up without refreshing the tab
 
   const now = new Date()
   const todayKey = dayKey(now)

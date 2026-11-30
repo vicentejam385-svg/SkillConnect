@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { validate } from '../../../utils/validators'
 import { apiGet, apiPost, apiPut } from '../../../utils/api'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 
@@ -438,6 +439,7 @@ export default function AdminUsersPage() {
     setLoading(false)
   }, [])
   useEffect(() => { load() }, [load])
+  useAutoRefresh(() => load())   // new data shows up without refreshing the tab
   useEffect(() => { setPage(1) }, [search, filterStatus, perPage])
 
   const rows = useMemo(() => users.map(u => ({ ...u, _status: u.status ?? 'Active', _code: u.admin_code ?? `ADM${String(u.id).padStart(3, '0')}` })), [users])

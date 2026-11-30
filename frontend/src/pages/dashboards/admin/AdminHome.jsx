@@ -6,6 +6,7 @@ import {
   TrendingUp, TrendingDown, Minus, PieChart, AlertTriangle,
 } from 'lucide-react'
 import { apiGet } from '../../../utils/api'
+import { startAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const REVIEW_URL =
   'https://saddlebrown-swan-877763.hostingersite.com/backend/api/schedules/reschedule-requests/review.php'
@@ -585,8 +586,7 @@ export default function AdminHome() {
 
   useEffect(() => {
     fetchAll()
-    const interval = setInterval(fetchAll, 30000)
-    return () => clearInterval(interval)
+    return startAutoRefresh(fetchAll)   // new data shows up without refreshing the tab
   }, [fetchAll])
 
   const reviewRequest = async (req, action) => {

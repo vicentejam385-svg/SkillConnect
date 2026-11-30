@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../../context/AuthContext'
 import { apiGet, apiPost } from '../../../utils/api'
+import { AUTO_REFRESH_MS } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 
@@ -374,7 +375,7 @@ function NotificationBell({ endpoint = '/api/notifications/list.php' } = {}) {
   // Check now, then every minute (only while the tab is visible)
   useEffect(() => {
     load()
-    const t = setInterval(() => { if (!document.hidden) load() }, 60000)
+    const t = setInterval(() => { if (!document.hidden) load() }, AUTO_REFRESH_MS)   // bell updates without refreshing the tab
     const onVis = () => { if (!document.hidden) load() }
     document.addEventListener('visibilitychange', onVis)
     window.addEventListener('sc-inbox-changed', load)   // a message was read / answered in the Inbox

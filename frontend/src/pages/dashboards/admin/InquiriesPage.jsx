@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { apiGet, apiPost, apiPut } from '../../../utils/api'
 import { createPortal } from 'react-dom'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 
@@ -574,16 +575,17 @@ export default function InquiriesPage() {
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3500) }
   const f = (key, val) => { setForm(p => ({ ...p, [key]: val })); setErrors(e => ({ ...e, [key]: undefined })) }
 
-  const loadInquiries = useCallback(async () => {
-    setLoading(true)
+  const loadInquiries = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true)
     try {
       const data = await apiGet('/api/inquiries/list.php', { per_page: 500 })
       setInquiries(data.inquiries || [])
-    } catch { showToast('Failed to load inquiries.', 'error') }
+    } catch { if (!quiet) showToast('Failed to load inquiries.', 'error') }
     setLoading(false)
   }, [])
 
   useEffect(() => { loadInquiries() }, [loadInquiries])
+  useAutoRefresh(() => loadInquiries(true))   // new data shows up without refreshing the tab
 
   // Opened from Job Orders ("New walk-in inquiry")
   const location = useLocation()

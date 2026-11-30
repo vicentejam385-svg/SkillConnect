@@ -9,6 +9,7 @@ import {
 import { apiGet, apiPost } from '../../../utils/api'
 import { validateEmail, validateMobile, validatePhone, validateUsername } from '../../../utils/validators'
 import { createPortal } from 'react-dom'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 
@@ -580,8 +581,8 @@ export default function WorkersPage() {
   const showToast = useCallback((msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3500) }, [])
   const f = (key, val) => { setForm(p => ({ ...p, [key]: val })); setErrors(e => ({ ...e, [key]: undefined })) }
 
-  const load = useCallback(async () => {
-    setLoading(true)
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true)
     try {
       const [wData, sData, cData, lData, joData] = await Promise.all([
         apiGet('/api/workers/list.php', { per_page: 500 }),
@@ -595,11 +596,12 @@ export default function WorkersPage() {
       setContacts(cData.contacts || [])
       setLicenses(lData.licenses || [])
       setJobOrders(joData.job_orders || [])
-    } catch { showToast('Failed to load workers.', 'error') }
+    } catch { if (!quiet) showToast('Failed to load workers.', 'error') }
     setLoading(false)
   }, [showToast])
 
   useEffect(() => { load() }, [load])
+  useAutoRefresh(() => load(true))   // new data shows up without refreshing the tab
   useEffect(() => { setPage(1) }, [search, filterStatus, filterSpec, perPage])
 
   // ── Per-worker lookups

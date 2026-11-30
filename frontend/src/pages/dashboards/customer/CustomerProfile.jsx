@@ -4,6 +4,7 @@ import {
   ShieldCheck, BadgeCheck, CalendarDays, ClipboardList, MessageSquare, Clock, Hash, Circle, Camera,
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
+import { useLocation } from 'react-router-dom'
 import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipality } from '@aivangogh/ph-address'
 import {
   ICON, MIN_SKELETON_MS, Skel, Toast, useToast, inputCls, labelCls, btnPrimary, btnSecondary, getCustomerInfo,
@@ -91,6 +92,9 @@ export default function CustomerProfilePage() {
   const [counts,    setCounts]    = useState({ jobs: null, inquiries: null })
   const [loading,   setLoading]   = useState(true)
   const [tab,       setTab]       = useState('info')
+  // Opened from the first sign-in notice: go straight to "Password & security"
+  const location = useLocation()
+  useEffect(() => { if (location.state?.tab === 'security') setTab('security') }, [location.state])
   const [pwForm,    setPwForm]    = useState({ current: '', newPass: '', confirm: '' })
   const [pwLoading, setPwLoading] = useState(false)
   const [pwError,   setPwError]   = useState('')
@@ -209,6 +213,7 @@ export default function CustomerProfilePage() {
         setPwForm({ current: '', newPass: '', confirm: '' })
         showToast('Password changed.')
         if (res.token) localStorage.setItem('sc_token', res.token)
+        window.dispatchEvent(new Event('sc-setup-changed'))   // first sign-in notice: check again
       } else {
         setPwError(res.error || res.message || 'Could not change the password.')
       }

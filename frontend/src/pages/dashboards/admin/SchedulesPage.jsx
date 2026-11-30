@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { apiGet, apiPost, apiPut } from '../../../utils/api'
 import { DEMO_MODE } from '../../../utils/demo'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const HOST = 'https://saddlebrown-swan-877763.hostingersite.com'
 import { createPortal } from 'react-dom'
@@ -255,7 +256,7 @@ export default function SchedulesPage() {
   const today = useMemo(() => new Date(), [])
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3800) }
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (quiet = false) => {
     try {
       const [sData, jData] = await Promise.all([
         apiGet('/api/schedules/list.php',  { per_page: 500 }),
@@ -263,10 +264,11 @@ export default function SchedulesPage() {
       ])
       setVisits((sData.schedules || []).map(v => ({ ...v, _start: parseDT(v.start_time), _end: parseDT(v.end_time) })))
       setJobOrders(jData.job_orders || [])
-    } catch { showToast('Failed to load site visits.', 'error') }
+    } catch { if (!quiet) showToast('Failed to load site visits.', 'error') }
     setLoading(false)
   }, [])
   useEffect(() => { load() }, [load])
+  useAutoRefresh(() => load(true))   // new data shows up without refreshing the tab
 
   // Opened from a job order ("Plan site visit")
   useEffect(() => {

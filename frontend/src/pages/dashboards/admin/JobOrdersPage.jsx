@@ -9,6 +9,7 @@ import {
 import { apiGet, apiPost, apiPut } from '../../../utils/api'
 import { DEMO_MODE } from '../../../utils/demo'
 import { createPortal } from 'react-dom'
+import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }
 
@@ -476,8 +477,8 @@ export default function JobOrdersPage() {
   }
 
   // ── Load (all job orders, so conflict checks see every worker booking)
-  const load = useCallback(async () => {
-    setLoading(true)
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true)
     try {
       const [joData, cData, ctData, inqData] = await Promise.all([
         apiGet('/api/job-orders/list.php', { per_page: 500 }),
@@ -490,7 +491,7 @@ export default function JobOrdersPage() {
       setContacts(cData.contacts         || [])
       setContracts(ctData.contract_types || [])
       setInquiries(inqData.inquiries     || [])
-    } catch { showToast('Failed to load job orders.', 'error') }
+    } catch { if (!quiet) showToast('Failed to load job orders.', 'error') }
     setLoading(false)
   }, [])
 
@@ -502,6 +503,7 @@ export default function JobOrdersPage() {
   }, [])
 
   useEffect(() => { load() }, [load])
+  useAutoRefresh(() => load(true))   // new data shows up without refreshing the tab
 
   // Opened from the notification bell -> open that job order's edit popup
   const openJobOrderId = location.state?.openJobOrderId

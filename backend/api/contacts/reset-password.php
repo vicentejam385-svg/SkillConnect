@@ -49,8 +49,10 @@ try {
         exit;
     }
 
-    $pdo->prepare("UPDATE users SET password = ? WHERE id = ? AND type = 'client'")
-        ->execute([password_hash($password, PASSWORD_BCRYPT), $contactId]);
+    // If the customer hasn't changed the emailed password yet, they still have to change this new one
+    $newHash = password_hash($password, PASSWORD_BCRYPT);
+    $pdo->prepare("UPDATE users SET password = ?, setup_pw_hash = IF(setup_pending = 1, ?, setup_pw_hash) WHERE id = ? AND type = 'client'")
+        ->execute([$newHash, $newHash, $contactId]);
 
     // Let the client know by email (includes the new password)
     $cName     = trim($client['first_name'] . ' ' . $client['last_name']);
