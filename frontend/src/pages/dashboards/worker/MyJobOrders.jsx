@@ -350,7 +350,7 @@ export default function MyJobOrders() {
     } catch (err) { console.error('Failed to load photos:', err) }
   }
 
-  const MAX_SIZE_MB = 1 // must match $maxFileSize in backend/api/job-orders/upload-progress.php
+  const MAX_SIZE_MB = 5 // must match JO_PHOTO_MAX_BYTES in backend/helpers/job-order-photos.php
   const pickPhoto = (f) => {
     if (!f) return false
     if (!f.type.startsWith('image/')) { setPhotoError('Only image files (JPG, PNG) are allowed.'); return false }
@@ -770,7 +770,7 @@ function FinishModal({ job, onClose, onDone }) {
   const [note,  setNote]  = useState('')
   const [error, setError] = useState(null)
   const [busy,  setBusy]  = useState(false)
-  const MAX_MB = 1
+  const MAX_MB = 5
   const early = job.end_date && todayStr() < job.end_date.slice(0, 10)
 
   const pick = f => {

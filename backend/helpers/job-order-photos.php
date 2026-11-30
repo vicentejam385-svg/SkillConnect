@@ -3,7 +3,7 @@
 // Shared checks and saving for progress photos (upload-progress.php and finish.php).
 
 if (!defined('JO_PHOTO_MAX_BYTES')) {
-    define('JO_PHOTO_MAX_BYTES', 1 * 1024 * 1024); // 1MB, must match MAX_SIZE_MB in MyJobOrders.jsx
+    define('JO_PHOTO_MAX_BYTES', 5 * 1024 * 1024); // 5MB, must match MAX_SIZE_MB in MyJobOrders.jsx and MySchedules.jsx
 }
 
 /** Load a job order with the fields the photo endpoints need. */
@@ -33,7 +33,7 @@ function jobOrderSaveUploadedPhoto(int $jobOrderId, string $date, string $prefix
         return ['ok' => false, 'error' => 'Choose a photo to upload.', 'code' => 400];
     }
     if ($_FILES['photo']['size'] > JO_PHOTO_MAX_BYTES) {
-        return ['ok' => false, 'error' => 'File size exceeds the limit of 1MB.', 'code' => 422];
+        return ['ok' => false, 'error' => 'File size exceeds the limit of 5MB.', 'code' => 422];
     }
     $mime = mime_content_type($_FILES['photo']['tmp_name']);
     $ext  = ['image/jpeg' => 'jpg', 'image/jpg' => 'jpg', 'image/png' => 'png'][$mime] ?? null;

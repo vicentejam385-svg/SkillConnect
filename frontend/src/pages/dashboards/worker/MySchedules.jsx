@@ -491,7 +491,7 @@ function CheckInModal({ visit, onClose, onSent }) {
     setError(null)
     if (!f) return
     if (!['image/jpeg', 'image/png'].includes(f.type)) return setError('Only JPG and PNG photos are allowed.')
-    if (f.size > 1024 * 1024) return setError('The photo is too big. The limit is 1 MB.')
+    if (f.size > 5 * 1024 * 1024) return setError('The photo is too big. The limit is 5 MB.')
     setPhoto(f); setPreview(URL.createObjectURL(f))
   }
 
@@ -520,7 +520,7 @@ function CheckInModal({ visit, onClose, onSent }) {
           <label className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-200 hover:border-emerald-400 bg-slate-50 cursor-pointer overflow-hidden min-h-[150px]">
             {preview
               ? <img src={preview} alt="Photo to upload" className="w-full max-h-60 object-cover" />
-              : <><ImagePlus size={26} {...ICON} className="text-slate-400" /><span className="text-[13px] text-slate-600">Take a photo or choose one</span><span className="text-xs text-slate-400">JPG or PNG, up to 1 MB</span></>}
+              : <><ImagePlus size={26} {...ICON} className="text-slate-400" /><span className="text-[13px] text-slate-600">Take a photo or choose one</span><span className="text-xs text-slate-400">JPG or PNG, up to 5 MB</span></>}
             <input type="file" accept="image/jpeg,image/png" capture="environment" className="sr-only" onChange={e => pick(e.target.files?.[0])} />
           </label>
         </div>

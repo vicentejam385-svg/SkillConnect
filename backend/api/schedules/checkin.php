@@ -1,7 +1,7 @@
 <?php
 // backend/api/schedules/checkin.php
 // The assigned worker checks in at the site visit.
-//   POST multipart: schedule_id, note, photo (JPG/PNG, max 1 MB)
+//   POST multipart: schedule_id, note, photo (JPG/PNG, max 5 MB)
 // Allowed from 1 hour before the visit starts until the visit ends.
 // The customer is then asked (email + bell) to confirm that the worker came.
 require_once __DIR__ . '/../../cors.php';
@@ -45,7 +45,7 @@ try {
         ciFail('You can check in from 1 hour before the visit starts (' . svFmtSlot($v['start_time'], $v['end_time']) . ').');
     }
 
-    // Photo taken at the site (same rules as progress photos: JPG or PNG, max 1 MB)
+    // Photo taken at the site (same rules as progress photos: JPG or PNG, max 5 MB)
     $saved = jobOrderSaveUploadedPhoto((int)($v['job_order_id'] ?: 0), substr($now, 0, 10), 'visit' . $id);
     if (!$saved['ok']) ciFail($saved['error'], $saved['code']);
 
