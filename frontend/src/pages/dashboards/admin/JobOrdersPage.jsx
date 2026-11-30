@@ -158,7 +158,7 @@ function offerView(jo) {
         text: 'No worker matches this job right now (same specialization, Active, valid license and free on these dates). You can pick a worker now.' }
     case 'not_sent':
       return { key: 'not_sent', icon: Send, tone: 'text-slate-500', short: 'Not sent yet',
-        text: 'Move this job to Under Review, agree the dates with the customer, then set the contract and dates and save. It will be sent to every matching worker.' }
+        text: 'Pick a start date and save. The job will be sent to every matching worker, and the first to accept gets it. To choose the worker yourself, pick the start date first, then the worker.' }
     default:
       return null
   }
@@ -1085,6 +1085,9 @@ function JobOrderModal({
     ? allWorkers.filter(w => sameSpec(w.specialization, requiredSpec) || (currentWorker && w.id === currentWorker.id))
     : []
   const hasDates = !!(form.start_date && form.end_date)
+  // Once the dates are picked, only workers who are free on those dates are listed
+  const freeOnDates = w => !hasDates || isWorkerAvailable(w.id, form.start_date, form.end_date, editTarget?.id)
+    || (currentWorker && w.id === currentWorker.id) || String(w.id) === String(form.worker_contact_id)
   const renderOption = (w) => {
     const available = !hasDates || isWorkerAvailable(w.id, form.start_date, form.end_date, editTarget?.id)
     const nextAvail = getWorkerNextAvailable(w.id, editTarget?.id)
@@ -1150,7 +1153,8 @@ function JobOrderModal({
   // Contract and dates are agreed with the customer during Under Review.
   const NO_WORKER_OK = [20, 19, 23]
   const statusNum   = Number(form.status_id)
-  const datesLocked = !!editTarget && !form.worker_contact_id && statusNum === 16
+  // The admin can pick the start date right away, even while Pending
+  const datesLocked = false
 
   // Job offers: while workers still have time to accept, the worker picker is locked
   // (unless the admin chooses "Assign now anyway")
@@ -1189,6 +1193,15 @@ function JobOrderModal({
   const err = key => (tried ? missing[key] : null)
   const errCls = '!border-red-300 bg-red-50'
   const fieldError = msg => msg ? <p className="text-xs text-red-600 mt-1.5 flex items-center gap-1"><AlertCircle size={12} {...ICON} />{msg}</p> : null
+
+  // Pending job, start date picked and no worker chosen: saving moves it to Under Review
+  // and sends the job to every matching worker (no need to change the status by hand)
+  useEffect(() => {
+    if (!editTarget || savedId !== 16) return
+    const ready = !form.worker_contact_id && !!form.start_date && !!form.end_date
+    if (ready && Number(form.status_id) === 16) f('status_id', 20)
+    if (!ready && !form.start_date && Number(form.status_id) === 20) f('status_id', 16)
+  }, [form.start_date, form.end_date, form.worker_contact_id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // If the worker is removed after picking a new status, put the status back
   useEffect(() => {
@@ -1321,10 +1334,14 @@ function JobOrderModal({
             ) : canPick ? (
               <>
                 <div className="relative">
-                  <select className={`${selectCls} ${err('worker') ? errCls : ''}`}
+                  <select disabled={!form.start_date}
+                    className={`${selectCls} ${err('worker') ? errCls : ''} disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed`}
                     value={form.worker_contact_id} onChange={e => f('worker_contact_id', e.target.value)}>
-                    <option value="">{requiredSpec && matched.length === 0 ? `No worker with ${requiredSpec} specialization` : 'Select a worker'}</option>
-                    {requiredSpec ? matched.map(renderOption) : allWorkers.map(renderOption)}
+                    <option value="">{!form.start_date ? 'Pick a start date first'
+                      : (requiredSpec ? matched : allWorkers).filter(freeOnDates).length === 0
+                        ? `No free worker${requiredSpec ? ` with ${requiredSpec} specialization` : ''} on these dates`
+                        : 'Select a worker'}</option>
+                    {form.start_date && (requiredSpec ? matched : allWorkers).filter(freeOnDates).map(renderOption)}
                   </select>
                   <Chev />
                 </div>
@@ -1349,7 +1366,7 @@ function JobOrderModal({
                 {matched.length
                   ? <>Showing workers who specialise in <span className="font-medium text-slate-700">{requiredSpec}</span>.</>
                   : <span className="text-amber-700">No workers specialise in “{requiredSpec}” yet. Add one in Workers first.</span>}
-                {hasDates && ' Busy workers are greyed out.'}
+                {hasDates ? ' Only workers who are free on these dates are listed.' : ' Pick a start date to see who is free.'}
               </p>
             )}
 
@@ -1474,7 +1491,7 @@ function JobOrderModal({
             <p className="text-xs text-slate-500 mb-3 flex flex-wrap items-center gap-1.5">
               {locked && statusOptions.length > 1 && <Lock size={12} {...ICON} className="text-slate-400 flex-shrink-0" />}
               {statusOptions.length <= 1 ? 'This job is at its final stage.'
-                : locked && savedId === 16 ? 'Move to Under Review to agree the dates with the customer.'
+                : locked && savedId === 16 ? 'Pick a start date to send this job to matching workers.'
                 : locked ? 'Assign a worker to unlock Active and later stages.'
                 : 'Move this job to its next stage.'}
               {editTarget && [16, 20, 17].includes(savedId) && form.worker_contact_id && form.start_date && form.end_date
