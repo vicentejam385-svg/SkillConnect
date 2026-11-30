@@ -322,15 +322,18 @@ export default function WorkerHome() {
   const [selectedDay, setSelectedDay] = useState(today)
 
   const totalProjects = jobs.length
-  const totalTasks    = schedules.length
-  const todaySchedules = schedules
+  // Cancelled visits don't count; "upcoming" means still open (not done yet)
+  const liveVisits    = schedules.filter(sc => sc.status !== 'Cancelled')
+  const totalTasks    = liveVisits.length
+  const todaySchedules = liveVisits
     .filter(sc => sc.start_time?.slice(0, 10) === today)
     .sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)))
   const todayCount    = todaySchedules.length
-  const upcomingCount = schedules.filter(sc => (sc.start_time?.slice(0, 10) || '') >= today).length
+  const upcomingCount = schedules.filter(sc => ['Pending', 'Scheduled', 'In Progress'].includes(sc.status) && (sc.start_time?.slice(0, 10) || '') >= today).length
   const inProgressCount = jobs.filter(jo => !['Cancelled', 'Complete', 'Completed'].includes(jo.status)).length
-  const activeJobs    = jobs.filter(jo => jo.status !== 'Cancelled').slice(0, 3)
-  const scheduleDates = useMemo(() => new Set(schedules.map(sc => sc.start_time?.slice(0, 10)).filter(Boolean)), [schedules])
+  // Active projects: only jobs that are not finished or cancelled
+  const activeJobs    = jobs.filter(jo => !['Cancelled', 'Complete', 'Completed'].includes(jo.status)).slice(0, 3)
+  const scheduleDates = useMemo(() => new Set(liveVisits.map(sc => sc.start_time?.slice(0, 10)).filter(Boolean)), [schedules]) // eslint-disable-line react-hooks/exhaustive-deps
   // Work days: every day of the worker's running / upcoming job orders
   const workJobs = useMemo(() => jobs.filter(jo => ['Scheduled', 'In Progress', 'Active'].includes(jo.status) && jo.start_date && jo.end_date), [jobs])
   const workOn = key => workJobs.filter(jo => jo.start_date.slice(0, 10) <= key && key <= jo.end_date.slice(0, 10))
@@ -439,10 +442,12 @@ export default function WorkerHome() {
                           className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 bg-white text-[13px] font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 active:scale-[.97] transition-all">
                           <Eye size={14} {...ICON} /> View
                         </button>
+                        {['Scheduled', 'In Progress'].includes(jo.status) && (
                         <button onClick={() => navigate('/worker/job-orders')}
                           className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-medium shadow-sm active:scale-[.97] transition-all">
                           <Camera size={14} {...ICON} /> Update progress
                         </button>
+                        )}
                       </div>
                     </div>
                   </li>
