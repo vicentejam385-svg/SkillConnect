@@ -49,8 +49,10 @@ try {
         exit;
     }
 
-    $pdo->prepare("UPDATE users SET password = ? WHERE id = ? AND type = 'worker'")
-        ->execute([password_hash($password, PASSWORD_BCRYPT), $workerId]);
+    // If the worker hasn't finished the first-time setup yet, they still have to change this new password
+    $newHash = password_hash($password, PASSWORD_BCRYPT);
+    $pdo->prepare("UPDATE users SET password = ?, setup_pw_hash = IF(setup_pending = 1, ?, setup_pw_hash) WHERE id = ? AND type = 'worker'")
+        ->execute([$newHash, $newHash, $workerId]);
 
     // Let the worker know by email (includes the new password)
     $wName     = trim(($w['first_name'] ?? '') . ' ' . ($w['last_name'] ?? ''));

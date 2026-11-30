@@ -184,7 +184,8 @@ export default function MyProfile() {
   const [activeTab, setActiveTab] = useState('info') // 'info' | 'password' | 'licenses'
   const location = useLocation()
   useEffect(() => {
-    if (location.state?.tab === 'licenses') setActiveTab('licenses')
+    const tab = location.state?.tab
+    if (tab === 'licenses' || tab === 'password' || tab === 'info') setActiveTab(tab)
     if (location.state?.autoEdit) { setActiveTab('info'); setEditing(true) }
   }, [location.state])
 
@@ -241,7 +242,7 @@ export default function MyProfile() {
       const res = await apiPut(`/api/workers/update.php?id=${profile?.id}`, payload)
       if (!res.success) throw new Error(res.error)
       showToast('Profile updated')
-      localStorage.setItem(`onboarded_${user?.id}`, '1')
+      window.dispatchEvent(new Event('sc-setup-changed'))   // update the first-time setup checklist
       const wData = await apiGet('/api/workers/list.php', { per_page: 100 })
       const w = (wData.workers || []).find(w => String(w.id) === String(user?.id))
       if (w) {
@@ -374,7 +375,7 @@ export default function MyProfile() {
       if (!res.success) throw new Error(res.error)
       showToast('Password changed')
       setPwForm({ current_password: '', new_password: '', confirm_password: '' })
-      localStorage.setItem(`onboarded_${user?.id}`, '1')
+      window.dispatchEvent(new Event('sc-setup-changed'))   // update the first-time setup checklist
     } catch (err) { showToast(err.message || 'Could not change your password.', 'error') }
     setPwSaving(false)
   }
@@ -448,6 +449,7 @@ export default function MyProfile() {
       const data = await res.json()
       if (!data.success) throw new Error(data.error)
       showToast('License uploaded')
+      window.dispatchEvent(new Event('sc-setup-changed'))   // update the first-time setup checklist
       setLicForm({ document_name: '', expiry_date: '' })
       setLicFile(null)
       const lData = await apiGet('/api/licenses/list.php', { per_page: 50 }).catch(() => ({ licenses: [] }))

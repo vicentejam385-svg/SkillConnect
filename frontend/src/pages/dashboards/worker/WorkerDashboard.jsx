@@ -6,6 +6,7 @@ import { useAuth } from '../../../context/AuthContext'
 import {
   ClipboardList, Calendar, User, ShieldCheck, LayoutDashboard, Inbox,
   Briefcase, CalendarClock, Contact, HardHat, BadgeCheck, Settings, Mail,
+  KeyRound, MapPin, CheckCircle2, ArrowRight, Lock,
 } from 'lucide-react'
 import { apiGet } from '../../../utils/api'
 
@@ -62,12 +63,13 @@ const scrollbarStyle = `
 `
 
 // ── Sidebar layout (same as Admin / Super Admin) ───────────────
-function WorkerAdminLayout({ items, children, roleLabel = 'Worker · Admin', bell = MERGED_BELL }) {
+function WorkerAdminLayout({ items, children, roleLabel = 'Worker · Admin', bell = MERGED_BELL, setup }) {
   const [collapsed,  setCollapsed]  = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const location = useLocation()
   useEffect(() => { setMobileOpen(false) }, [location.pathname])
   const onProfile = location.pathname.startsWith('/worker/profile')
+  const locked    = !!setup?.pending   // first-time setup not finished yet: no way back to the dashboard
 
   return (
     <div className="flex h-screen bg-gray-50 overflow-hidden" style={{ fontFamily: "'Inter', sans-serif" }}>
@@ -78,8 +80,9 @@ function WorkerAdminLayout({ items, children, roleLabel = 'Worker · Admin', bel
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
         <TopBar items={items} rootLabel="SkillConnect" onMenuToggle={() => setMobileOpen(p => !p)}
           userMenu={{ roleLabel, profilePath: '/worker/profile', hideSwitch: true }} bellEndpoint={bell}
-          backTo={onProfile ? '/worker/dashboard' : null} />
+          backTo={onProfile && !locked ? '/worker/dashboard' : null} />
         <main className="flex-1 overflow-y-auto custom-scroll p-4 lg:p-6">
+          {onProfile && (locked || setup?.just_finished) && <SetupChecklist setup={setup} />}
           {children}
         </main>
       </div>
@@ -119,29 +122,91 @@ function ToTab({ to }) {
   return <Navigate to={to} replace state={location.state} />
 }
 
-// ── Onboarding Notification ────────────────────────────────────
-function OnboardingNotification({ onDismiss, onGoToProfile }) {
+// ── First-time setup ───────────────────────────────────────────
+// A new worker must change the default password, add an address and upload a license.
+// Until then every page except My profile is blocked and there is no Back button.
+const SETUP_STEPS = [
+  { key: 'password', label: 'Change your password', hint: 'Replace the default password',         icon: KeyRound,   tab: 'password' },
+  { key: 'address',  label: 'Add your address',     hint: 'Edit your personal information',       icon: MapPin,     tab: 'info'     },
+  { key: 'license',  label: 'Upload your license',  hint: 'At least one license or certificate',  icon: BadgeCheck, tab: 'licenses' },
+]
+
+function SetupRequiredModal({ onGoToProfile }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+      role="dialog" aria-modal="true" aria-labelledby="setup-title">
       <div className="relative w-full max-w-sm bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
         <div className="absolute top-0 left-0 right-0 h-1 bg-emerald-500" />
-        {/* X button removed — user must go to profile */}
         <div className="p-6 text-center">
           <div className="w-12 h-12 bg-emerald-50 flex items-center justify-center mx-auto mb-4 rounded-full">
             <ShieldCheck size={22} className="text-emerald-600" />
           </div>
-          <h3 className="font-bold text-lg text-slate-800 mb-2">Welcome! Action Required</h3>
+          <h3 id="setup-title" className="font-bold text-lg text-slate-800 mb-2">Welcome! Finish setting up your account</h3>
           <p className="text-sm text-slate-500 mb-6 leading-relaxed">
             Your account is using a <span className="text-emerald-600 font-semibold">default password</span>.
-            Please update your credentials and upload your license to get started.
+            Change your password, add your address and upload your license before you can use SkillConnect.
           </p>
-          <div className="flex gap-3">
-            <button onClick={onGoToProfile} className="w-full px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors">
-              <User size={14} /> Go to Profile
-            </button>
-          </div>
+          <button onClick={onGoToProfile} autoFocus
+            className="w-full px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2">
+            <User size={14} /> Start setup
+          </button>
         </div>
       </div>
+    </div>
+  )
+}
+
+function SetupChecklist({ setup }) {
+  const navigate = useNavigate()
+  const steps    = setup?.steps || {}
+  const done     = SETUP_STEPS.filter(s => steps[s.key]).length
+
+  if (setup?.just_finished) {
+    return (
+      <div className="mb-6 flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+        <CheckCircle2 size={22} className="text-emerald-600 flex-shrink-0" />
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-semibold text-emerald-900">Your account is ready</p>
+          <p className="text-xs text-emerald-800">You can now use your dashboard, job orders and schedule.</p>
+        </div>
+        <button onClick={() => navigate('/worker/dashboard')}
+          className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
+          Go to dashboard <ArrowRight size={15} />
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5">
+      <div className="flex items-start gap-3 mb-4">
+        <Lock size={18} className="text-amber-600 mt-0.5 flex-shrink-0" />
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-semibold text-slate-900">Finish your account setup ({done} of {SETUP_STEPS.length})</p>
+          <p className="text-xs text-slate-600">The rest of SkillConnect opens once all steps are done.</p>
+        </div>
+      </div>
+      <ol className="grid gap-2 sm:grid-cols-3">
+        {SETUP_STEPS.map((s, i) => {
+          const ok = !!steps[s.key]
+          return (
+            <li key={s.key}>
+              <button type="button" disabled={ok}
+                onClick={() => navigate('/worker/profile', { state: { tab: s.tab, autoEdit: s.tab === 'info', t: Date.now() } })}
+                className={`w-full h-full text-left flex items-center gap-3 rounded-lg border p-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500
+                  ${ok ? 'bg-white border-emerald-200 cursor-default' : 'bg-white border-slate-200 hover:border-emerald-400'}`}>
+                {ok
+                  ? <CheckCircle2 size={20} className="text-emerald-600 flex-shrink-0" />
+                  : <span className="w-5 h-5 rounded-full border-2 border-slate-300 text-[11px] font-semibold text-slate-500 flex items-center justify-center flex-shrink-0">{i + 1}</span>}
+                <span className="min-w-0">
+                  <span className={`block text-sm font-medium ${ok ? 'text-emerald-800 line-through decoration-emerald-300' : 'text-slate-800'}`}>{s.label}</span>
+                  <span className="block text-xs text-slate-500">{ok ? 'Done' : s.hint}</span>
+                </span>
+              </button>
+            </li>
+          )
+        })}
+      </ol>
     </div>
   )
 }
@@ -150,7 +215,6 @@ function OnboardingNotification({ onDismiss, onGoToProfile }) {
 export default function WorkerDashboard() {
   const { user }         = useAuth()
   const navigate         = useNavigate()
-  const [showOnboarding, setShowOnboarding] = useState(false)
   const [inboxCount,     setInboxCount]     = useState(0)
 
   // Unread Inbox messages (job offers and assignments) for the menu badge
@@ -178,61 +242,34 @@ export default function WorkerDashboard() {
 
   const navItems = NAV_ITEMS.map(i => (i.path === '/worker/inbox' ? { ...i, badge: inboxCount } : i))
 
+  // First-time setup (saved in the database, so it can't be skipped on another device)
+  const location = useLocation()
+  const [setup, setSetup] = useState(null)   // { pending, steps, just_finished }
   useEffect(() => {
-    const onboarded = localStorage.getItem(`onboarded_${user?.id}`)
-    if (onboarded) return
-
-    // Check if worker already has complete profile — if so, auto-dismiss
-    const checkOnboarding = async () => {
+    let alive = true
+    const check = async () => {
       try {
-        const wData = await apiGet('/api/workers/list.php')
-        const worker = (wData.workers || []).find(w =>
-          String(w.id) === String(user?.id) ||
-          String(w.user_id) === String(user?.id)
-        )
-        if (!worker) return
-
-        const hasAddress = !!(worker.address && worker.address.trim())
-
-        // Licenses belong to the worker's user id
-        const lData = await apiGet('/api/licenses/list.php', { per_page: 500 }).catch(() => ({ licenses: [] }))
-        const hasLicense = (lData.licenses || []).some(l =>
-          String(l.user_id ?? l.contact_id) === String(worker.id)
-        )
-
-        // If they already have address + license, consider them onboarded
-        if (hasAddress && hasLicense) {
-          localStorage.setItem(`onboarded_${user?.id}`, '1')
-          return
-        }
-
-        setShowOnboarding(true)
-      } catch {
-        // silent — don't show onboarding on error
-      }
+        const res = await apiGet('/api/workers/setup-status.php')
+        if (!alive || res?.success === false) return
+        // keep the "ready" banner on screen after the last step is done
+        setSetup(prev => (res.pending || res.just_finished) ? res : (prev?.just_finished ? prev : res))
+      } catch { /* keep the last status */ }
     }
-    checkOnboarding()
+    check()
+    window.addEventListener('sc-setup-changed', check)
+    return () => { alive = false; window.removeEventListener('sc-setup-changed', check) }
   }, [])
 
-  const handleDismiss = () => {
-    localStorage.setItem(`onboarded_${user?.id}`, '1')
-    setShowOnboarding(false)
-  }
-
-  const handleGoToProfile = () => {
-    localStorage.setItem(`onboarded_${user?.id}`, '1')
-    setShowOnboarding(false)
-    navigate('/worker/profile', { state: { autoEdit: true } })
-  }
-
-  const onboarding = showOnboarding && (
-    <OnboardingNotification onDismiss={handleDismiss} onGoToProfile={handleGoToProfile} />
+  const onProfile = location.pathname.startsWith('/worker/profile')
+  // While setup is pending, every page except My profile is covered by the setup notice
+  const onboarding = setup?.pending && !onProfile && (
+    <SetupRequiredModal onGoToProfile={() => navigate('/worker/profile', { state: { tab: 'password', t: Date.now() } })} />
   )
 
   // ── Worker only: same sidebar as Admin / Super Admin ──
   if (!user?.has_admin_access) {
     return (
-      <WorkerAdminLayout items={navItems} roleLabel="Worker" bell={WORKER_BELL}>
+      <WorkerAdminLayout items={navItems} roleLabel="Worker" bell={WORKER_BELL} setup={setup}>
         {onboarding}
         <Routes>
           <Route path="dashboard"  element={<WorkerHome />}  />
@@ -250,7 +287,7 @@ export default function WorkerDashboard() {
   const mergedItems = MERGED_NAV_ITEMS.map(i => (i.path === '/worker/inbox' ? { ...i, badge: inboxCount } : i))
 
   return (
-    <WorkerAdminLayout items={mergedItems}>
+    <WorkerAdminLayout items={mergedItems} setup={setup}>
       {onboarding}
       <Routes>
         <Route path="dashboard" element={
