@@ -565,7 +565,7 @@ function VisitDetails({ visit, onClose, onEdit, onStatus, onOpenJob, onFinal, on
                 {visit.waiting_for === 'admin'
                   ? 'The customer and the worker couldn’t agree. Pick the date below.'
                   : `The date isn't final yet. Waiting for the ${visit.waiting_for} to answer${visit.answer_late ? ' (no answer for 2+ days)' : ''}. You can set the final date any time.`}
-                <span className="block text-xs text-slate-500 mt-1">Another date was suggested {visit.prop_round || 0} of 3 times. Visits are 9:00–11:00 AM.</span>
+                <span className="block text-xs text-slate-500 mt-1">Another date was suggested {visit.prop_round || 0} of 3 times. A new date keeps the same time.</span>
               </span>
             </p>
           </div>
@@ -878,10 +878,11 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   const save = async () => {
     setTried(true)
     if (viaCustomer) {
-      if (ocularSend && missing.date) return
+      if (ocularSend && (missing.date || missing.time)) return
       setSaving(true)
       try {
-        const res = await apiPost('/api/schedules/auto-ocular.php', { job_order_id: Number(jobId), visit_type: type, date: ocularSend ? date : undefined })
+        const res = await apiPost('/api/schedules/auto-ocular.php', { job_order_id: Number(jobId), visit_type: type,
+          ...(ocularSend ? { date, start_time: time, length: Number(length) } : {}) })
         if (res?.success === false) throw new Error(res.error)
         onSaved(res?.message || 'Date sent to the customer.')
       } catch (e) { onError(errText(e)) }
@@ -1016,8 +1017,27 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
             <DatePicker value={date} onChange={setDate} blockReason={dateBlock} invalid={!!err('date')} placeholder="Pick one of the 3 days" />
             {fieldError('date')}
             {!err('date') && (
-              <p className="text-xs text-slate-500 mt-1.5">9:00–11:00 AM with {job.worker_name || 'the assigned worker'}. The customer accepts it or suggests another of these days.</p>
+              <p className="text-xs text-slate-500 mt-1.5">With {job.worker_name || 'the assigned worker'}. The customer accepts it or suggests another of these days.</p>
             )}
+          </div>
+        )}
+        {ocularSend && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className={labelCls}>Start time</label>
+              <input type="time" step={900} className={`${inputCls} ${err('time') ? errCls : ''}`} value={time} onChange={e => setTime(e.target.value)} />
+              {fieldError('time')}
+            </div>
+            <div>
+              <label className={labelCls}>Length</label>
+              <div className="relative">
+                <select className={selectCls} value={length} onChange={e => setLength(Number(e.target.value))}>
+                  {lengths.map(l => <option key={l.v} value={l.v}>{l.l}</option>)}
+                </select>
+                <Chev />
+              </div>
+              {time && <p className="text-xs text-slate-500 mt-1.5">Ends at {fmtTime(parseDT(`2000-01-01 ${endTime}`))}</p>}
+            </div>
           </div>
         )}
 

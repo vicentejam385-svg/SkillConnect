@@ -5,7 +5,8 @@
 //        ocular: the date the admin picked (one of the 3 working days before the job starts)
 //   POST { job_order_id, visit_type: 'progress' }
 //        progress: a random free weekday between the job's start and end date
-// The date (9:00–11:00 AM) is sent to the customer to accept or suggest another date.
+// Ocular also takes start_time ("HH:MM") and length (minutes). Progress (automatic) is 9:00–11:00 AM.
+// The date is sent to the customer to accept or suggest another date.
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
@@ -32,6 +33,19 @@ $date  = trim((string)($body['date'] ?? ''));
 if (!$jobId) aoFail('Choose the job order.', 400);
 if (!in_array($type, ['ocular', 'progress'], true)) aoFail('Choose an ocular or progress inspection.', 400);
 if ($type === 'ocular' && $date === '') aoFail('Pick the date of the ocular visit.');
+// Ocular: start time + length chosen by the admin, e.g. start_time "13:30", length 90 (minutes)
+$timeFrom = $timeTo = null;
+if ($type === 'ocular') {
+    $t   = trim((string)($body['start_time'] ?? '09:00'));
+    $len = (int)($body['length'] ?? 120);
+    if (!preg_match('/^([01]\d|2[0-3]):([0-5]\d)$/', $t)) aoFail('Pick a valid start time.');
+    if ($len < 30 || $len > 480) aoFail('The visit must be between 30 minutes and 8 hours.');
+    $from = new DateTime('2000-01-01 ' . $t . ':00');
+    $to   = (clone $from)->modify('+' . $len . ' minutes');
+    if ($to->format('Y-m-d') !== '2000-01-01') aoFail('The visit must end on the same day.');
+    $timeFrom = $from->format('H:i:s');
+    $timeTo   = $to->format('H:i:s');
+}
 
 try {
     $pdo = getDB();
@@ -43,7 +57,7 @@ try {
     if (empty($jo['start_date']) || empty($jo['end_date'])) aoFail('Set the start and end dates of the job order first.');
     if (svNoVisits($jo)) aoFail(SV_NO_VISITS_MSG);
 
-    $res = svAutoOcular($pdo, $jobId, true, $type, $type === 'ocular' ? $date : null);   // admin clicked "Send date to customer"
+    $res = svAutoOcular($pdo, $jobId, true, $type, $type === 'ocular' ? $date : null, $timeFrom, $timeTo);   // admin clicked "Send date to customer"
     if (!$res['ok']) {
         if ($res['reason'] === 'bad_date') aoFail($res['message']);
         aoFail([
@@ -67,7 +81,7 @@ try {
 
     echo json_encode([
         'success' => true,
-        'message' => 'Date sent: ' . svFmtDay($res['date']) . ', 9:00–11:00 AM. Waiting for the '
+        'message' => 'Date sent: ' . svFmtDay($res['date']) . ', ' . ($timeFrom ? svFmtSlot($res['date'] . ' ' . $timeFrom, $res['date'] . ' ' . $timeTo) : '9:00–11:00 AM') . '. Waiting for the '
                      . (!empty($jo['client_user_id']) ? 'customer' : 'worker') . ' to answer.',
         'date'    => $res['date'],
     ]);

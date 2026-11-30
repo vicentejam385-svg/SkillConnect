@@ -141,7 +141,6 @@ export default function MySchedules() {
   const [view,    setView]    = useState('upcoming')
   const [toast,   setToast]   = useState(null)
   const [open,    setOpen]    = useState(null)   // visit details
-  const [moving,  setMoving]  = useState(null)   // visit to reschedule
   const [suggesting, setSuggesting] = useState(null)   // visit to suggest another date for
   const [checking, setChecking] = useState(null)       // visit to check in at
 
@@ -245,7 +244,6 @@ export default function MySchedules() {
             {shown.map((v, i) => {
               const ph = visitPhase(v)
               const start = toDate(v.start_time)
-              const canMove = OPEN.includes(v.status) && !v.waiting_for && start > now && !Number(v.pending_requests)
               return (
                 <article key={v.id} style={{ animationDelay: `${i * 80}ms` }}
                   className={`ss-rise bg-white rounded-2xl border border-slate-200 p-5 ${['Past', 'Done', 'Cancelled'].includes(ph) ? 'opacity-80' : ''}`}>
@@ -291,11 +289,6 @@ export default function MySchedules() {
                         <button onClick={() => setOpen(v)} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-200 bg-white text-[13px] font-medium text-slate-700 hover:bg-slate-50">
                           <Eye size={15} {...ICON} /> Details
                         </button>
-                        {canMove && (
-                          <button onClick={() => setMoving(v)} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-200 bg-white text-[13px] font-medium text-slate-700 hover:bg-slate-50">
-                            <CalendarClock size={15} {...ICON} /> Request reschedule
-                          </button>
-                        )}
                       </div>
                     </div>
                   </div>
@@ -342,82 +335,7 @@ export default function MySchedules() {
           onSent={msg => { setSuggesting(null); showToast(msg); load().catch(() => {}) }} />
       )}
 
-      {moving && (
-        <RescheduleModal visit={moving} onClose={() => setMoving(null)}
-          onSent={msg => { setMoving(null); showToast(msg); load().catch(() => {}) }} />
-      )}
     </div>
-  )
-}
-
-// ── Ask to move a site visit ───────────────────────────────────
-function RescheduleModal({ visit, onClose, onSent }) {
-  const s = toDate(visit.start_time), e = toDate(visit.end_time)
-  const length = s && e ? Math.round((e - s) / 60000) : 120
-  const [date,   setDate]   = useState('')
-  const [time,   setTime]   = useState(s ? `${pad(s.getHours())}:${pad(s.getMinutes())}` : '09:00')
-  const [reason, setReason] = useState('')
-  const [error,  setError]  = useState(null)
-  const [shake,  setShake]  = useState(0)
-  const [busy,   setBusy]   = useState(false)
-  const todayKey = dayKey(new Date())
-  const endTime = addMinutes(time || '09:00', length)
-
-  const fail = msg => { setError(msg); setShake(k => k + 1) }
-
-  const send = async () => {
-    if (!date) return fail('Pick a new date.')
-    if (isWeekend(date)) return fail('Site visits are Monday to Friday only.')
-    if (date < todayKey) return fail('Pick today or a later date.')
-    if (!time) return fail('Pick a new start time.')
-    if (endTime <= time) return fail('The visit must end on the same day.')
-    if (!reason.trim()) return fail('Add a reason so the admin can review the request.')
-    setBusy(true); setError(null)
-    try {
-      const res = await apiPost('/api/schedules/reschedule-request.php', {
-        schedule_id: visit.id, new_start_time: `${date} ${time}:00`, new_end_time: `${date} ${endTime}:00`, reason: reason.trim(),
-      })
-      if (res?.success === false) throw new Error(res.error)
-      onSent(res?.message || 'Request sent.')
-    } catch (err) { fail(err?.message || 'Could not send the request.') }
-    setBusy(false)
-  }
-
-  return (
-    <Modal onClose={onClose}>
-      <ModalHeader icon={CalendarClock} title="Request reschedule" sub={`${typeLabel(visit.visit_type)} · ${fmtDate(visit.start_time)} ${fmtTime(visit.start_time)}`} onClose={onClose} />
-      <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="rs-date" className="block text-xs font-medium text-slate-600 mb-1.5">New date</label>
-            <input id="rs-date" type="date" min={todayKey} className={inputCls} value={date} onChange={ev => setDate(ev.target.value)} />
-            {date && isWeekend(date) && <p className="text-xs text-red-600 mt-1.5">Weekends aren't allowed.</p>}
-          </div>
-          <div>
-            <label htmlFor="rs-time" className="block text-xs font-medium text-slate-600 mb-1.5">New start time</label>
-            <input id="rs-time" type="time" step={900} className={inputCls} value={time} onChange={ev => setTime(ev.target.value)} />
-            <p className="text-xs text-slate-500 mt-1.5">Same length as before. Ends at {fmtTime(`2000-01-01 ${endTime}`)}.</p>
-          </div>
-        </div>
-        <div>
-          <label htmlFor="rs-reason" className="block text-xs font-medium text-slate-600 mb-1.5">Reason <span className="text-red-500">*</span></label>
-          <textarea id="rs-reason" rows={3} maxLength={1000} placeholder="Tell the admin why you need a different time"
-            className={`${inputCls} h-auto py-2.5 resize-none`} value={reason} onChange={ev => setReason(ev.target.value)} />
-        </div>
-        {error && (
-          <p key={shake} className="ss-shake flex items-center gap-1.5 text-xs text-red-600 bg-red-50 ring-1 ring-red-200 rounded-lg px-3 py-2">
-            <AlertCircle size={13} {...ICON} className="flex-shrink-0" /> {error}
-          </p>
-        )}
-      </div>
-      <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex gap-3 justify-end">
-        <button onClick={onClose} disabled={busy} className="h-9 px-4 rounded-lg border border-slate-200 bg-white text-[13px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
-        <button onClick={send} disabled={busy} className="inline-flex items-center justify-center gap-2 h-9 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white text-[13px] font-semibold">
-          {busy && <RefreshCw size={14} {...ICON} className="animate-spin" />}
-          {busy ? 'Sending…' : 'Send request'}
-        </button>
-      </div>
-    </Modal>
   )
 }
 
@@ -452,7 +370,7 @@ function DateAgreement({ visit, onSuggest, onDone }) {
       <p className="text-[13px] font-semibold text-emerald-900">Can you go on this date?</p>
       <p className="text-xs text-emerald-800/80 mt-0.5">
         {fromCustomer ? (last.action === 'accept' ? 'The customer agreed to this date.' : 'The customer suggested this date.') : 'Please confirm the date for this visit.'}
-        {' '}Visits are 9:00–11:00 AM.
+        {' '}Time: {fmtTime(visit.start_time)} – {fmtTime(visit.end_time)}.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button onClick={() => answer('accept')} disabled={!!busy}
@@ -535,7 +453,7 @@ function SuggestDateModal({ visit, onClose, onSent }) {
           <input id="sg-date" type="date" min={min} max={max} className={inputCls} value={date} onChange={ev => setDate(ev.target.value)} />
           {date && isWeekend(date) && <p className="text-xs text-red-600 mt-1.5">Weekends aren't allowed.</p>}
           <p className="text-xs text-slate-500 mt-1.5">
-            Monday to Friday, 9:00–11:00 AM{max ? `, between ${fmtDate(min, { month: 'short', day: 'numeric' })} and ${fmtDate(max)}` : ''}.
+            Monday to Friday, {fmtTime(visit.start_time)} – {fmtTime(visit.end_time)}{max ? `, between ${fmtDate(min, { month: 'short', day: 'numeric' })} and ${fmtDate(max)}` : ''}.
             {' '}{left <= 1 ? 'This is the last time a new date can be suggested.' : `A new date can be suggested ${left} more times.`}
           </p>
         </div>

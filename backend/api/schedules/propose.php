@@ -6,7 +6,7 @@
 //     counter   suggest another date (max 3 times in total)
 //     escalate  let the admin decide
 //     final     admin only: set the final date (date optional = keep the current one)
-// Visits are always 9:00–11:00 AM, Monday to Friday, inside the job order dates.
+// A suggested date keeps the visit's time, Monday to Friday, inside the allowed dates.
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
@@ -85,7 +85,9 @@ try {
     if ($after === null) vpFail($outcome, 409);
 
     $workerSaw = svWorkerCanSee($v);
-    [$start, $end] = ($action === 'escalate') ? [$v['start_time'], $v['end_time']] : svDaySlot($newDate);
+    // A new date keeps the visit's own time (e.g. 1:30–3:00 PM)
+    [$start, $end] = ($action === 'escalate') ? [$v['start_time'], $v['end_time']]
+        : [$newDate . ' ' . substr($v['start_time'], 11), $newDate . ' ' . substr($v['end_time'], 11)];
     $now = jobOrderNow();
 
     // Save only if nobody answered in the meantime

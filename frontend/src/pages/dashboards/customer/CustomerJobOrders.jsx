@@ -284,7 +284,7 @@ function VisitCard({ visit, onDone }) {
               <input id={`sg-${visit.id}`} type="date" min={min} max={max} value={date} onChange={e => { setDate(e.target.value); setError(null) }}
                 className={`${inputCls} bg-white sm:max-w-[240px]`} />
               <p className="text-xs text-emerald-800/80 mt-1.5">
-                Monday to Friday, 9:00–11:00 AM{max ? `, until ${fmtDate(max)}` : ''}. {left <= 1 ? 'This is the last time you can suggest a date.' : `You can suggest a date ${left} more times.`}
+                Monday to Friday, {fmtTime(visit.start_time)} – {fmtTime(visit.end_time)}{max ? `, until ${fmtDate(max)}` : ''}. {left <= 1 ? 'This is the last time you can suggest a date.' : `You can suggest a date ${left} more times.`}
               </p>
               {error && <p className="cx-shake mt-2 flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={13} {...ICON} />{error}</p>}
               <div className="flex flex-col sm:flex-row gap-2 mt-3">

@@ -457,7 +457,8 @@ function svAnnounceFinal(PDO $pdo, int $visitId, bool $workerSawItBefore, string
  * Returns ['ok' => true, 'id', 'date'] or ['ok' => false, 'reason' => not_scheduled|exists|no_free_day|error].
  * Never throws.
  */
-function svAutoOcular(PDO $pdo, int $jobOrderId, bool $byAdmin = false, string $type = 'ocular', ?string $date = null): array
+function svAutoOcular(PDO $pdo, int $jobOrderId, bool $byAdmin = false, string $type = 'ocular', ?string $date = null,
+                      ?string $timeFrom = null, ?string $timeTo = null): array
 {
     // Visits are created only when the admin clicks "Send date to customer" (Plan site visit).
     // Assigning a worker or moving the job to Scheduled no longer creates one.
@@ -497,7 +498,9 @@ function svAutoOcular(PDO $pdo, int $jobOrderId, bool $byAdmin = false, string $
             }
         }
 
-        [$start, $end] = svDaySlot($day);
+        // Ocular: the time the admin picked (start time + length). Progress (automatic): 9:00–11:00 AM.
+        [$start, $end] = ($timeFrom && $timeTo) ? [$day . ' ' . $timeFrom, $day . ' ' . $timeTo] : svDaySlot($day);
+        if ($timeFrom && $timeTo && ($why = svCheckSlot($start, $end))) return ['ok' => false, 'reason' => 'bad_date', 'message' => $why];
         $hasClient = !empty($jo['client_user_id']);
         // No customer account: the worker answers first and the admin can step in
         $turn = $hasClient ? 'customer' : 'worker';
