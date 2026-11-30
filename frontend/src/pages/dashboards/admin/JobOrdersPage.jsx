@@ -1079,8 +1079,10 @@ function JobOrderModal({
     ? allWorkers.find(w => w.full_name === editTarget.worker_name || w.contact_code === editTarget.worker_contact_code)
     : null
   const requiredSpec = inquiryReason || (editTarget ? currentWorker?.specialization : '') || ''
+  // Only workers with the same specialization as the inquiry (spacing and capital letters ignored)
+  const sameSpec = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
   const matched = requiredSpec
-    ? allWorkers.filter(w => w.specialization === requiredSpec || (currentWorker && w.id === currentWorker.id))
+    ? allWorkers.filter(w => sameSpec(w.specialization, requiredSpec) || (currentWorker && w.id === currentWorker.id))
     : []
   const hasDates = !!(form.start_date && form.end_date)
   const renderOption = (w) => {
@@ -1156,7 +1158,8 @@ function JobOrderModal({
   // The worker is fixed once someone accepted (or was assigned). The admin picks a worker
   // ONLY when no one accepted: the offer ended, everyone said not interested, or no worker matched.
   const workerFixed = !!editTarget?.worker_name
-  const NOBODY_ACCEPTED = ['expired', 'all_declined', 'no_match']
+  // The admin can pick a worker unless the job offer is still open to workers ('waiting')
+  const NOBODY_ACCEPTED = ['expired', 'all_declined', 'no_match', 'not_sent']
   const canPick  = !workerFixed && (!editTarget?.offer_state || NOBODY_ACCEPTED.includes(editTarget.offer_state))
   const termsChanged = !!editTarget && (
     String(form.contract_type_id || '') !== String(editTarget.contract_type_id || '') ||
@@ -1320,7 +1323,7 @@ function JobOrderModal({
                 <div className="relative">
                   <select className={`${selectCls} ${err('worker') ? errCls : ''}`}
                     value={form.worker_contact_id} onChange={e => f('worker_contact_id', e.target.value)}>
-                    <option value="">Select a worker</option>
+                    <option value="">{requiredSpec && matched.length === 0 ? `No worker with ${requiredSpec} specialization` : 'Select a worker'}</option>
                     {requiredSpec ? matched.map(renderOption) : allWorkers.map(renderOption)}
                   </select>
                   <Chev />
