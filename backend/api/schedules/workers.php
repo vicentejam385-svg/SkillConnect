@@ -31,10 +31,20 @@ try {
     $end   = svNormalizeTime($_GET['end'] ?? '');
     $excl  = (int)($_GET['exclude'] ?? 0) ?: null;
 
+    // One ocular visit per job order: once there is one (planned, ongoing or done), it can't be chosen again.
+    // When editing that same ocular visit, it stays.
+    $allowed = svAllowedTypes((int)$jo['status_id']);
+    if (in_array('ocular', $allowed, true)) {
+        $ex = $pdo->prepare("SELECT COUNT(*) FROM schedules WHERE job_order_id = ? AND visit_type = 'ocular'
+                             AND status_id IN (?, ?, ?, ?) AND id <> ?");
+        $ex->execute([$jobId, SV_PENDING, SV_SCHEDULED, SV_IN_PROGRESS, SV_COMPLETE, $excl ?? 0]);
+        if ((int)$ex->fetchColumn() > 0) $allowed = array_values(array_diff($allowed, ['ocular']));
+    }
+
     echo json_encode([
         'success'       => true,
         'service'       => $jo['service'],
-        'allowed_types' => svAllowedTypes((int)$jo['status_id']),
+        'allowed_types' => $allowed,
         'workers'       => svWorkerOptions($pdo, $jo, $start, $end, $excl),
     ]);
 } catch (PDOException $e) {
