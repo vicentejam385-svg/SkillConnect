@@ -64,7 +64,7 @@ try {
     }
     if ($action !== 'escalate') {
         $err = svCheckProposedDate($pdo, $newDate, $v['job_start_date'], $v['job_end_date'],
-                                   $v['worker_user_id'] ? (int)$v['worker_user_id'] : null, $id);
+                                   $v['worker_user_id'] ? (int)$v['worker_user_id'] : null, $id, $v['visit_type'] ?? null);
         if ($err && $action === 'accept') vpFail('This date can no longer be used: ' . lcfirst($err) . ' Please suggest another date.');
         // The admin may set a date outside the job dates, but never a weekend, the past, or a busy day
         if ($err && $action === 'final') {

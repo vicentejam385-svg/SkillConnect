@@ -470,8 +470,16 @@ function DateHistory({ items }) {
 
 function SuggestDateModal({ visit, onClose, onSent }) {
   const tomorrow = dayKey(new Date(Date.now() + 86400000))
-  const min = [tomorrow, (visit.job_start_date || '').slice(0, 10)].filter(Boolean).sort().pop()
-  const max = (visit.job_end_date || '').slice(0, 10) || undefined
+  // Ocular visit: only the 3 weekdays right before the job starts. Other visits: inside the job dates.
+  const ocularRange = (() => {
+    const start = (visit.job_start_date || '').slice(0, 10)
+    if (visit.visit_type !== 'ocular' || !start) return null
+    const d = new Date(start + 'T00:00:00'), days = []
+    while (days.length < 3) { d.setDate(d.getDate() - 1); if (d.getDay() !== 0 && d.getDay() !== 6) days.unshift(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`) }
+    return { min: [tomorrow, days[0]].sort().pop(), max: days[2] }
+  })()
+  const min = ocularRange ? ocularRange.min : [tomorrow, (visit.job_start_date || '').slice(0, 10)].filter(Boolean).sort().pop()
+  const max = ocularRange ? ocularRange.max : ((visit.job_end_date || '').slice(0, 10) || undefined)
   const [date,  setDate]  = useState('')
   const [error, setError] = useState(null)
   const [shake, setShake] = useState(0)

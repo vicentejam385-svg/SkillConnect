@@ -114,8 +114,14 @@ if (!$before) {
     exit;
 }
 
-// ── Start date: no Saturday, Sunday or holiday (only checked when the start date changes) ──
+// ── Start date: at least 3 days from today, and no Saturday, Sunday or holiday (only checked when it changes) ──
 if (!empty($data['start_date']) && (string)$data['start_date'] !== (string)($before['start_date'] ?? '')) {
+    $minStart = (new DateTime('today', new DateTimeZone('Asia/Manila')))->modify('+3 days')->format('Y-m-d');
+    if (substr((string)$data['start_date'], 0, 10) < $minStart) {
+        http_response_code(422);
+        echo json_encode(['success' => false, 'error' => 'The start date must be at least 3 days from today (' . date('M j, Y', strtotime($minStart)) . ' or later), so there is time for the ocular visit.']);
+        exit;
+    }
     if ($why = phNonWorkingReason((string)$data['start_date'])) {
         http_response_code(422);
         echo json_encode(['success' => false, 'error' => 'The start date can\'t be a Saturday, Sunday or holiday (' . $why . '). Pick a working day.']);
@@ -129,9 +135,10 @@ function joContractEnd(string $start, string $name): ?string
 {
     if (str_contains($name, '++')) return null;
     if (!preg_match('/^\s*(\d+)\s*(day|week|month|year)s?\s*$/i', $name, $m)) return null;
-    $d = new DateTime($start);
-    $d->modify('+' . (int)$m[1] . ' ' . strtolower($m[2]) . ((int)$m[1] === 1 ? '' : 's'));
-    return $d->format('Y-m-d');
+    // Contracts count working days only (Mon–Fri, no holidays):
+    // 1 day = 1, 1 week = 5, 1 month = 22, 1 year = 264 working days
+    $per = ['day' => 1, 'week' => 5, 'month' => 22, 'year' => 264][strtolower($m[2])];
+    return phAddWorkingDays($start, (int)$m[1] * $per);
 }
 $rangeStmt = $pdo->prepare(
     "SELECT sp.name, sp.min_contract_type_id AS min_id, sp.max_contract_type_id AS max_id,

@@ -83,3 +83,32 @@ function phNonWorkingReason(string $date): ?string
     $h = phHolidays((int)$d->format('Y'));
     return $h[$date] ?? null;
 }
+
+/** Is this a working day? Monday to Friday and not a Philippine holiday. */
+function phIsWorkingDay(string $date): bool
+{
+    return phNonWorkingReason($date) === null;
+}
+
+/** The date $n working days after $start (weekends and holidays are skipped). */
+function phAddWorkingDays(string $start, int $n): string
+{
+    $d = new DateTime(substr($start, 0, 10));
+    for ($count = 0, $guard = 0; $count < $n && $guard < 4000; $guard++) {
+        $d->modify('+1 day');
+        if (phIsWorkingDay($d->format('Y-m-d'))) $count++;
+    }
+    return $d->format('Y-m-d');
+}
+
+/** The $n working days right before $date, oldest first. Example: start Mon Dec 14 -> Dec 9, 10, 11. */
+function phWorkingDaysBefore(string $date, int $n): array
+{
+    $out = [];
+    $d   = new DateTime(substr($date, 0, 10));
+    for ($guard = 0; count($out) < $n && $guard < 60; $guard++) {
+        $d->modify('-1 day');
+        if (phIsWorkingDay($d->format('Y-m-d'))) array_unshift($out, $d->format('Y-m-d'));
+    }
+    return $out;
+}

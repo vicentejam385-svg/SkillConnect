@@ -269,13 +269,24 @@ function svWorkerBusyDay(PDO $pdo, int $workerId, string $date, ?int $excludeId 
  * Can this date be used for the visit? Returns an error or null.
  * Weekday, from tomorrow, inside the job order dates, and the worker has no other visit that day.
  */
-function svCheckProposedDate(PDO $pdo, string $date, ?string $jobStart, ?string $jobEnd, ?int $workerId, ?int $excludeId = null): ?string
+function svCheckProposedDate(PDO $pdo, string $date, ?string $jobStart, ?string $jobEnd, ?int $workerId, ?int $excludeId = null, ?string $visitType = null): ?string
 {
     $d = DateTime::createFromFormat('!Y-m-d', $date, jobOrderTz());
     if (!$d || $d->format('Y-m-d') !== $date) return 'Pick a valid date.';
     if ((int)$d->format('N') >= 6) return 'Site visits are Monday to Friday only.';
     if ($h = (phHolidays((int)substr($date, 0, 4))[$date] ?? null)) return 'No site visits on holidays (' . $h . '). Please pick another date.';
     if ($date < svTomorrow()) return 'Pick a date from tomorrow onwards.';
+    // Ocular inspection: only one of the 3 working days right before the job starts
+    if ($visitType === 'ocular' && $jobStart) {
+        $days = svOcularDays($jobStart);
+        if (!in_array($date, $days, true)) {
+            return $days
+                ? 'The ocular visit can only be on ' . implode(', ', array_map(fn($x) => (new DateTime($x, jobOrderTz()))->format('D, M j'), $days)) . '.'
+                : 'No working day is left before the job order starts. The admin needs to move the start date.';
+        }
+        if ($workerId && svWorkerBusyDay($pdo, $workerId, $date, $excludeId)) return 'The worker already has another site visit on that day. Please pick another date.';
+        return null;
+    }
     if ($jobStart && $date < substr($jobStart, 0, 10)) return 'Pick a date on or after the job start date (' . svFmtDay($jobStart) . ').';
     if ($jobEnd && $date > substr($jobEnd, 0, 10)) return 'Pick a date on or before the job end date (' . svFmtDay($jobEnd) . ').';
     if ($workerId && svWorkerBusyDay($pdo, $workerId, $date, $excludeId)) return 'The worker already has another site visit on that day. Please pick another date.';
@@ -285,6 +296,12 @@ function svCheckProposedDate(PDO $pdo, string $date, ?string $jobStart, ?string 
 function svFmtDay(string $date): string
 {
     return (new DateTime(substr($date, 0, 10), jobOrderTz()))->format('D, M j, Y');
+}
+
+/** The days an ocular visit can be on: the 3 working days right before the job start (from tomorrow). */
+function svOcularDays(string $jobStart): array
+{
+    return array_values(array_filter(phWorkingDaysBefore(substr($jobStart, 0, 10), 3), fn($x) => $x >= svTomorrow()));
 }
 
 /** A random free weekday for the worker inside the job dates (from tomorrow), or null. */
@@ -440,28 +457,44 @@ function svAnnounceFinal(PDO $pdo, int $visitId, bool $workerSawItBefore, string
  * Returns ['ok' => true, 'id', 'date'] or ['ok' => false, 'reason' => not_scheduled|exists|no_free_day|error].
  * Never throws.
  */
-function svAutoOcular(PDO $pdo, int $jobOrderId, bool $byAdmin = false): array
+function svAutoOcular(PDO $pdo, int $jobOrderId, bool $byAdmin = false, string $type = 'ocular', ?string $date = null): array
 {
-    // The ocular visit is created only when the admin clicks "Send date to customer"
-    // (Plan site visit). Assigning a worker or moving the job to Scheduled no longer creates it.
+    // Visits are created only when the admin clicks "Send date to customer" (Plan site visit).
+    // Assigning a worker or moving the job to Scheduled no longer creates one.
+    //   ocular:   the admin picks $date (one of the 3 working days before the start)
+    //   progress: a random free weekday between the job's start and end date
     if (!$byAdmin) return ['ok' => false, 'reason' => 'manual'];
+    if (!in_array($type, ['ocular', 'progress'], true)) return ['ok' => false, 'reason' => 'error'];
     try {
         $jo = svLoadJob($pdo, $jobOrderId);
-        if (!$jo || (int)$jo['status_id'] !== JO_STATUS_SCHEDULED || empty($jo['worker_user_id'])) {
+        $okStatus = $type === 'ocular'
+            ? (int)($jo['status_id'] ?? 0) === JO_STATUS_SCHEDULED
+            : in_array('progress', svAllowedTypes((int)($jo['status_id'] ?? 0)), true);
+        if (!$jo || !$okStatus || empty($jo['worker_user_id'])) {
             return ['ok' => false, 'reason' => 'not_scheduled'];
         }
-        if (svNoVisits($jo)) return ['ok' => false, 'reason' => 'one_day'];   // 1-day job: no ocular visit
-        $open = implode(',', array_merge(svOpenStatuses(), [SV_COMPLETE]));
-        $ex = $pdo->prepare("SELECT id FROM schedules WHERE job_order_id = ? AND visit_type = 'ocular' AND status_id IN ($open) LIMIT 1");
-        $ex->execute([$jobOrderId]);
-        if ($found = $ex->fetchColumn()) return ['ok' => false, 'reason' => 'exists', 'id' => (int)$found];
+        if (svNoVisits($jo)) return ['ok' => false, 'reason' => 'one_day'];   // 1-day job: no site visits
+        if ($type === 'ocular') {
+            $open = implode(',', array_merge(svOpenStatuses(), [SV_COMPLETE]));
+            $ex = $pdo->prepare("SELECT id FROM schedules WHERE job_order_id = ? AND visit_type = 'ocular' AND status_id IN ($open) LIMIT 1");
+            $ex->execute([$jobOrderId]);
+            if ($found = $ex->fetchColumn()) return ['ok' => false, 'reason' => 'exists', 'id' => (int)$found];
+        }
 
         $workerId = (int)$jo['worker_user_id'];
         $code     = $jo['job_order_code'] ?: ('#' . $jobOrderId);
-        $day      = svPickRandomDay($pdo, $jo, $workerId);
-        if (!$day) {
-            jobOrderSystemLog($pdo, $jo, 'No free weekday for the ocular visit of job order ' . $code . '. Plan it by hand.');
-            return ['ok' => false, 'reason' => 'no_free_day'];
+        if ($type === 'ocular') {
+            if (!$date) return ['ok' => false, 'reason' => 'no_date'];
+            if ($why = svCheckProposedDate($pdo, $date, $jo['start_date'], $jo['end_date'], $workerId, null, 'ocular')) {
+                return ['ok' => false, 'reason' => 'bad_date', 'message' => $why];
+            }
+            $day = $date;
+        } else {
+            $day = svPickRandomDay($pdo, $jo, $workerId);
+            if (!$day) {
+                jobOrderSystemLog($pdo, $jo, 'No free weekday for a progress visit of job order ' . $code . '. Plan it by hand.');
+                return ['ok' => false, 'reason' => 'no_free_day'];
+            }
         }
 
         [$start, $end] = svDaySlot($day);
@@ -472,23 +505,26 @@ function svAutoOcular(PDO $pdo, int $jobOrderId, bool $byAdmin = false): array
         $pdo->prepare(
             "INSERT INTO schedules (worker_user_id, client_user_id, job_order_id, visit_type, start_time, end_time, description,
                                     status_id, prop_turn, prop_round, prop_customer_ok, prop_worker_ok, prop_at, auto_created)
-             VALUES (?, ?, ?, 'ocular', ?, ?, ?, ?, ?, 0, ?, 0, ?, 1)"
-        )->execute([$workerId, $jo['client_user_id'] ?: null, $jobOrderId, $start, $end,
-                    'Ocular inspection before the work starts.', SV_PENDING, $turn, $hasClient ? 0 : 1, $now]);
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, 1)"
+        )->execute([$workerId, $jo['client_user_id'] ?: null, $jobOrderId, $type, $start, $end,
+                    $type === 'ocular' ? 'Ocular inspection before the work starts.' : 'Progress inspection of the ongoing work.',
+                    SV_PENDING, $turn, $hasClient ? 0 : 1, $now]);
         $id = (int)$pdo->lastInsertId();
         svLogProposal($pdo, $id, 'system', 'propose', $start, $end);
 
         $v = svLoad($pdo, $id);
-        jobOrderSystemLog($pdo, $jo, 'Proposed ocular visit ' . ($v['schedule_code'] ?? '#' . $id) . ' for job order ' . $code
+        jobOrderSystemLog($pdo, $jo, 'Proposed ' . strtolower(svTypeLabel($type)) . ' visit ' . ($v['schedule_code'] ?? '#' . $id) . ' for job order ' . $code
             . ' on ' . svFmtDay($day) . ', waiting for the ' . $turn, null, ['visit_date' => $day, 'waiting_for' => $turn]);
 
         if ($hasClient) {
             svMailCustomer($pdo, $id, 'Please confirm your site visit date', [
-                'Good news! A worker is now assigned to your job order. Before the work starts, our worker will visit your place to check the site.',
+                $type === 'ocular'
+                    ? 'Good news! A worker is now assigned to your job order. Before the work starts, our worker will visit your place to check the site.'
+                    : 'Our worker would like to visit your place to check the progress of the work.',
                 'Is this date okay for you? Open your account to <strong>accept it</strong> or <strong>suggest another date</strong>.',
             ], 'Confirm the date');
         } else {
-            svNotify($pdo, $id, 'site_visit', 'Site visit date to confirm: ' . svTypeLabel('ocular') . ' on ' . (new DateTime($start, jobOrderTz()))->format('M j'),
+            svNotify($pdo, $id, 'site_visit', 'Site visit date to confirm: ' . svTypeLabel($type) . ' on ' . (new DateTime($start, jobOrderTz()))->format('M j'),
                 'Please confirm this date or suggest another one in My Schedule.');
         }
         return ['ok' => true, 'id' => $id, 'date' => $day];

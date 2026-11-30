@@ -735,9 +735,29 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   const job = jobs.find(j => String(j.id) === String(jobId)) || null
   const todayKey = dayKey(new Date())
   // Visits can't be after the job order ends
-  const jobEnd = job?.end_date ? String(job.end_date).slice(0, 10) : ''
+  const jobStart = job?.start_date ? String(job.start_date).slice(0, 10) : ''
+  const jobEnd   = job?.end_date ? String(job.end_date).slice(0, 10) : ''
+  // Ocular inspection: only the 3 working days (Mon–Fri, no holidays) right before the job starts
+  const ocularDays = useMemo(() => {
+    if (!jobStart) return []
+    const out = [], d = new Date(jobStart + 'T00:00')
+    for (let i = 0; i < 30 && out.length < 3; i++) {
+      d.setDate(d.getDate() - 1)
+      const k = dayKey(d)
+      if (!isWeekend(k) && !holidays[k]) out.unshift(k)
+    }
+    const tomorrowKey = dayKey(new Date(Date.now() + 86400000))
+    return out.filter(k => k >= tomorrowKey)
+  }, [jobStart, holidays])
+  const isOcular = type === 'ocular'
   const dateBlock = s => {
     if (s < todayKey) return 'Past date'
+    if (isOcular && jobStart) {
+      if (s === jobStart) return 'Job order start date'
+      if (s > jobStart) return 'Ocular visits are before the job starts'
+      if (!ocularDays.includes(s)) return isWeekend(s) ? 'Weekend' : holidays[s] ? `Holiday: ${holidays[s]}` : 'Only the 3 working days before the start'
+      return null
+    }
     if (jobEnd && s > jobEnd) return 'After the job order ends'
     if (isWeekend(s)) return 'Weekend'
     if (holidays[s]) return `Holiday: ${holidays[s]}`
@@ -779,9 +799,14 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
     (b.is_assigned - a.is_assigned) || (usable(b) - usable(a)) || (b.matches - a.matches) || a.full_name.localeCompare(b.full_name))
   const chosen = opts.workers.find(w => String(w.id) === String(worker))
 
-  // Scheduled job with a worker: the ocular date can be sent to the customer automatically
-  const canAuto = !editing && type === 'ocular' && job?.status === 'Scheduled' && !!job?.worker_contact_id && !!job?.start_date && !!job?.end_date
+  const hasTerms = !!job?.worker_contact_id && !!job?.start_date && !!job?.end_date
+  // Ocular on a Scheduled job with a worker: the admin picks one of the 3 days, the customer confirms it
+  const ocularSend = !editing && isOcular && job?.status === 'Scheduled' && hasTerms
+  // Progress inspection: "Automatic" picks a random free weekday between the job's start and end date
+  const canAuto = !editing && type === 'progress' && hasTerms && ['Scheduled', 'Active', 'In Progress'].includes(job?.status)
   const auto = canAuto && mode === 'auto'
+  const viaCustomer = auto || ocularSend   // sent to the customer to accept or suggest another date
+  const fmtShort = k => fmtDate(parseDT(`${k} 00:00`), { weekday: 'short', month: 'short', day: 'numeric' })
 
   const missing = {}
   if (!jobId) missing.job = 'Choose a job order.'
@@ -790,7 +815,11 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   else if (isWeekend(date)) missing.date = 'Site visits are Monday to Friday only.'
   else if (holidays[date]) missing.date = `No site visits on holidays (${holidays[date]}).`
   else if (date < todayKey) missing.date = 'Pick today or a later date.'
+  else if (isOcular && jobStart && !ocularDays.includes(date)) missing.date = ocularDays.length
+    ? `Ocular visits can only be on ${ocularDays.map(fmtShort).join(', ')}.`
+    : 'No working day left before the job order starts. Move the start date of the job order first.'
   else if (jobEnd && date > jobEnd) missing.date = `Pick a date on or before the job order's end date (${fmtDate(parseDT(`${jobEnd} 00:00`), { month: 'short', day: 'numeric', year: 'numeric' })}).`
+  if (isOcular && jobStart && !date && !ocularDays.length) missing.date = 'No working day left before the job order starts. Move the start date of the job order first.'
   if (!time) missing.time = 'Pick a start time.'
   else if (endTime <= time) missing.time = 'The visit must end on the same day.'
   if (!worker) missing.worker = 'Choose who goes.'
@@ -801,10 +830,11 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
 
   const save = async () => {
     setTried(true)
-    if (auto) {
+    if (viaCustomer) {
+      if (ocularSend && missing.date) return
       setSaving(true)
       try {
-        const res = await apiPost('/api/schedules/auto-ocular.php', { job_order_id: Number(jobId) })
+        const res = await apiPost('/api/schedules/auto-ocular.php', { job_order_id: Number(jobId), visit_type: type, date: ocularSend ? date : undefined })
         if (res?.success === false) throw new Error(res.error)
         onSaved(res?.message || 'Date sent to the customer.')
       } catch (e) { onError(errText(e)) }
@@ -828,7 +858,7 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   return (
     <Modal onClose={() => !saving && onClose()} width="max-w-xl">
       <ModalHeader icon={CalendarClock} title={editing ? `Edit ${editing.schedule_code || 'visit'}` : 'Plan site visit'}
-        subtitle={editing?.waiting_for ? 'Saving sets this as the final date. The worker and the customer are told.' : auto ? 'Monday to Friday. The customer gets an email to confirm the date first.' : 'Monday to Friday. The worker gets an Inbox message and an email.'}
+        subtitle={editing?.waiting_for ? 'Saving sets this as the final date. The worker and the customer are told.' : viaCustomer ? 'Monday to Friday. The customer gets an email to confirm the date first.' : 'Monday to Friday. The worker gets an Inbox message and an email.'}
         onClose={() => !saving && onClose()} />
 
       <div className="px-6 py-6 overflow-y-auto flex-1 custom-scroll space-y-5">
@@ -892,14 +922,14 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
           </div>
         )}
 
-        {/* Ocular on a Scheduled job: automatic date or set it yourself */}
+        {/* Progress inspection: automatic date or set it yourself */}
         {canAuto && (
           <div>
             <div className="flex items-center gap-1.5 mb-1.5">
               <p className="text-sm font-medium text-slate-700">Date</p>
               <InfoTip label="About setting the date">
                 <ul className="space-y-1.5 list-disc pl-4 marker:text-slate-400">
-                  <li><span className="font-semibold">Automatic:</span> a free weekday between {fmtDate(parseDT(`${String(job.start_date).slice(0, 10)} 00:00`), { month: 'short', day: 'numeric' })} and {fmtDate(parseDT(`${String(job.end_date).slice(0, 10)} 00:00`))} (9:00–11:00 AM, with {job.worker_name || 'the assigned worker'}) is sent to the customer, then the worker. They can suggest other dates.</li>
+                  <li><span className="font-semibold">Automatic:</span> a random free weekday between {fmtDate(parseDT(`${String(job.start_date).slice(0, 10)} 00:00`), { month: 'short', day: 'numeric' })} and {fmtDate(parseDT(`${String(job.end_date).slice(0, 10)} 00:00`))} (9:00–11:00 AM, with {job.worker_name || 'the assigned worker'}) is sent to the customer, then the worker. They can suggest other dates.</li>
                   <li><span className="font-semibold">Set the date myself:</span> pick the date, time and worker now. The worker is told right away.</li>
                   <li>No Saturdays, Sundays or holidays.</li>
                 </ul>
@@ -920,7 +950,31 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
           </div>
         )}
 
-        {!auto && <>
+        {/* Job order dates, shown for every visit */}
+        {job?.start_date && job?.end_date && (
+          <p className="text-xs text-slate-600 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2">
+            Job order runs <span className="font-medium text-slate-800">{fmtDate(parseDT(`${jobStart} 00:00`), { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+            {' '}– <span className="font-medium text-slate-800">{fmtDate(parseDT(`${jobEnd} 00:00`), { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+            {job.contract_type ? ` (${job.contract_type})` : ''}.
+            {isOcular && (ocularDays.length
+              ? <> Ocular visit days: <span className="font-medium text-emerald-700">{ocularDays.map(fmtShort).join(', ')}</span>.</>
+              : <span className="text-red-600"> No working day left before the start for an ocular visit.</span>)}
+          </p>
+        )}
+
+        {/* Ocular on a Scheduled job: admin picks one of the 3 days, the customer confirms */}
+        {ocularSend && (
+          <div>
+            <label className={labelCls}>Date</label>
+            <DatePicker value={date} onChange={setDate} blockReason={dateBlock} invalid={!!err('date')} placeholder="Pick one of the 3 days" />
+            {fieldError('date')}
+            {!err('date') && (
+              <p className="text-xs text-slate-500 mt-1.5">9:00–11:00 AM with {job.worker_name || 'the assigned worker'}. The customer accepts it or suggests another of these days.</p>
+            )}
+          </div>
+        )}
+
+        {!viaCustomer && <>
         {/* When */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
@@ -976,7 +1030,7 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
         </>}
 
         {/* Notes */}
-        {!auto && <>
+        {!viaCustomer && <>
         <div>
           <label className={labelCls}>Notes for the worker <span className="font-normal text-slate-400">(optional)</span></label>
           <textarea rows={3} maxLength={1000} value={notes} onChange={e => setNotes(e.target.value)}
@@ -987,14 +1041,14 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
       </div>
 
       <div className="flex items-center justify-between gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex-shrink-0">
-        {tried && !auto && Object.keys(missing).length
+        {tried && !viaCustomer && Object.keys(missing).length
           ? <p className="hidden sm:flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={14} {...ICON} />Fill in the required fields.</p>
           : <span className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500"><CalendarX2 size={14} {...ICON} />No weekends or holidays</span>}
         <div className="flex gap-2 w-full sm:w-auto">
           <button onClick={onClose} disabled={saving} className={`${btnSecondary} flex-1 sm:flex-none`}>Cancel</button>
           <button onClick={save} disabled={saving} className={`${btnPrimary} flex-1 sm:flex-none`}>
             {saving ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} {...ICON} />}
-            {saving ? 'Saving…' : auto ? 'Send date to customer' : editing?.waiting_for ? 'Save as final date' : editing ? 'Save changes' : 'Plan visit'}
+            {saving ? 'Saving…' : viaCustomer ? 'Send date to customer' : editing?.waiting_for ? 'Save as final date' : editing ? 'Save changes' : 'Plan visit'}
           </button>
         </div>
       </div>

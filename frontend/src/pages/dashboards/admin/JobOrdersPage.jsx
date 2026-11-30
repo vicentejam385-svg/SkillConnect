@@ -588,24 +588,22 @@ export default function JobOrdersPage() {
     }
   }
 
+  // Contracts count working days only (Mon–Fri, no holidays), so a 1-month job still gets its full working days:
+  // 1 Day = 1, 1 Week = 5, 1 Month = 22, 1 Year = 264 working days. The end date is that many working days after the start.
   const calcEndDate = (startDate, contractName) => {
     if (!startDate || !contractName) return ''
-    const start = new Date(startDate)
-    if (isNaN(start)) return ''
-    const map = {
-      '1 Day':      () => { const d = new Date(start); d.setDate(d.getDate() + 1); return d },
-      '2 Days':     () => { const d = new Date(start); d.setDate(d.getDate() + 2); return d },
-      '3 Days':     () => { const d = new Date(start); d.setDate(d.getDate() + 3); return d },
-      '1 Week':     () => { const d = new Date(start); d.setDate(d.getDate() + 7); return d },
-      '2 Weeks':    () => { const d = new Date(start); d.setDate(d.getDate() + 14); return d },
-      '1 Month':    () => { const d = new Date(start); d.setMonth(d.getMonth() + 1); return d },
-      '3 Months':   () => { const d = new Date(start); d.setMonth(d.getMonth() + 3); return d },
-      '6 Months':   () => { const d = new Date(start); d.setMonth(d.getMonth() + 6); return d },
-      '1 Year':     () => { const d = new Date(start); d.setFullYear(d.getFullYear() + 1); return d },
-      '5 Years ++': () => { const d = new Date(start); d.setFullYear(d.getFullYear() + 5); return d },
+    const m = String(contractName).match(/^\s*(\d+)\s*(day|week|month|year)s?\s*(\+\+)?\s*$/i)
+    if (!m) return ''
+    const n = Number(m[1]) * ({ day: 1, week: 5, month: 22, year: 264 })[m[2].toLowerCase()]
+    const d = new Date(String(startDate).slice(0, 10) + 'T00:00:00')
+    if (isNaN(d)) return ''
+    const hol = HOLIDAY_CACHE || {}
+    for (let count = 0, guard = 0; count < n && guard < 4000; guard++) {
+      d.setDate(d.getDate() + 1)
+      const k = ymd(d)
+      if (d.getDay() !== 0 && d.getDay() !== 6 && !hol[k]) count++
     }
-    const fn = map[contractName]
-    return fn ? fn().toISOString().slice(0, 10) : ''
+    return ymd(d)
   }
 
   // What is saved in the database right now (used to tell if anything was changed)
@@ -1109,10 +1107,12 @@ function JobOrderModal({
   })
   const startBusy = form.start_date && busyDates.has(form.start_date)
   // Start date rules: a working day (no Saturday, Sunday or holiday), not in the past, worker free
-  const minStart = nextAvail || (today ? ymd(today) : ymd(new Date()))
+  // The start date is at least 3 days from today (time for the ocular visit). Example: today Dec 1 -> Dec 4 at the earliest.
+  const in3 = (() => { const d = today ? new Date(today) : new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 3); return ymd(d) })()
+  const minStart = nextAvail && nextAvail > in3 ? nextAvail : in3
   const startBlock = s => {
     const d = new Date(s + 'T00:00:00')
-    if (s < minStart) return 'Past date'
+    if (s < minStart) return s < in3 ? 'At least 3 days from today' : 'Past date'
     if (d.getDay() === 0 || d.getDay() === 6) return 'Weekend'
     if (holidays[s]) return `Holiday: ${holidays[s]}`
     if (busyDates.has(s)) return 'Worker is busy'
