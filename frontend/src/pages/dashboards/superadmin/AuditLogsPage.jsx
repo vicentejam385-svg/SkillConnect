@@ -1,5 +1,6 @@
 // src/pages/dashboards/superadmin/AuditLogsPage.jsx
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Search, Download, RefreshCw, X, Eye, Lock, ChevronDown, ChevronLeft, ChevronRight,
   ChevronsLeft, ChevronsRight, AlertCircle, ScrollText, ArrowRight, Clock, Layers, Target,
@@ -271,9 +272,10 @@ function DetailModal({ log, onClose }) {
     { icon: Target,   label: 'Target',      value: log.target_label ? `${log.target_label}${log.target_type ? ` (${log.target_type})` : ''}` : null },
   ]
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="sc-fade absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]" onClick={onClose} />
+  // Rendered on <body> so the dimmed background covers the whole page, top bar included (same as the admin modals)
+  return createPortal(
+    <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
+      <div className="sc-fade absolute inset-0 bg-slate-900/20 backdrop-blur-[1px]" onClick={onClose} />
       <div role="dialog" aria-modal="true" className="sc-pop relative w-full max-w-xl max-h-[90vh] bg-white rounded-2xl shadow-2xl ring-1 ring-slate-900/5 flex flex-col overflow-hidden">
         <div className="flex items-start justify-between gap-3 px-6 pt-6 pb-5 border-b border-slate-100 flex-shrink-0">
           <div className="flex items-start gap-4 min-w-0">
@@ -345,7 +347,7 @@ function DetailModal({ log, onClose }) {
         </div>
       </div>
     </div>
-  )
+  , document.body)
 }
 
 // ── Page ───────────────────────────────────────────────────────

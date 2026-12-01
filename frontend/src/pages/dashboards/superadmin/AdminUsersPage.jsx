@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Plus, Search, Pencil, AlertCircle, X, Loader2, CheckCircle2, ShieldCheck, Info, Check,
   ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ArrowUp, ArrowDown, ArrowUpDown,
@@ -93,14 +94,15 @@ function Modal({ onClose, width = 'max-w-md', children }) {
     document.body.style.overflow = 'hidden'
     return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev }
   }, [onClose])
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="sc-fade absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]" onClick={onClose} />
+  // Rendered on <body> so the dimmed background covers the whole page, top bar included (same as the admin modals)
+  return createPortal(
+    <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
+      <div className="sc-fade absolute inset-0 bg-slate-900/20 backdrop-blur-[1px]" onClick={onClose} />
       <div role="dialog" aria-modal="true" className={`sc-pop relative w-full ${width} bg-white rounded-2xl shadow-2xl ring-1 ring-slate-900/5 max-h-[92vh] flex flex-col overflow-hidden`}>
         {children}
       </div>
     </div>
-  )
+  , document.body)
 }
 
 function ModalHeader({ icon: Icon, title, subtitle, onClose, tone = 'bg-emerald-50 ring-emerald-100 text-emerald-600' }) {
