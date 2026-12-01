@@ -468,7 +468,7 @@ function InquiryModal({ onClose, service }) {
         </p>
         <div className="mt-5 rounded-2xl bg-slate-50 ring-1 ring-slate-200 p-4 text-left">
           <p className="text-sm font-medium text-slate-900">If you have any concerns, kindly contact us:</p>
-          <a href={`mailto:${CONTACTS[0].lines[0]}`} className="mt-3 flex items-center gap-3 text-sm text-slate-700 hover:text-emerald-700 transition-colors">
+          <a {...emailLink()} className="mt-3 flex items-center gap-3 text-sm text-slate-700 hover:text-emerald-700 transition-colors">
             <span className="w-8 h-8 rounded-lg bg-white ring-1 ring-slate-200 text-emerald-600 flex items-center justify-center flex-shrink-0"><Mail size={15} {...ICON} /></span>
             <span className="break-all">{CONTACTS[0].lines[0]}</span>
           </a>
@@ -517,11 +517,21 @@ const NAV_LINKS = [
   { id: 'contact',  label: 'Contact' },
 ]
 
+const OFFICE_EMAIL = 'marie.sadiua@yahoo.com'
+const EMAIL_SUBJECT = 'Inquiry from the SkillConnect website'
+const OFFICE_MAP_URL = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent('804 Chaffee St, Moonwalk, Parañaque City, Metro Manila')
+// Phones open the mail app; computers open a Gmail compose tab (mailto does nothing when no mail app is set up)
+const isMobileDevice = () => typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+const emailLink = () => isMobileDevice()
+  ? { href: `mailto:${OFFICE_EMAIL}?subject=${encodeURIComponent(EMAIL_SUBJECT)}` }
+  : { href: `https://mail.google.com/mail/?view=cm&fs=1&to=${OFFICE_EMAIL}&su=${encodeURIComponent(EMAIL_SUBJECT)}`, target: '_blank', rel: 'noopener noreferrer' }
+
 const CONTACTS = [
-  { icon: Mail,   title: 'Email',         lines: ['marie.sadiua@yahoo.com'],                                        href: 'mailto:marie.sadiua@yahoo.com' },
-  { icon: Phone,  title: 'Phone',         lines: ['8-667-08-48'],                                                   href: 'tel:+63286670848' },
-  { icon: MapPin, title: 'Office',        lines: ['804 Chaffee St, Moonwalk, Parañaque City, Metro Manila'] },
-  { icon: Clock,  title: 'Working hours', lines: ['Monday – Friday, 8:00 AM – 5:00 PM'] },
+  { icon: Mail,   title: 'Email',         lines: [OFFICE_EMAIL], sub: 'Tap to write us an email', action: 'Send email', link: emailLink },
+  { icon: Phone,  title: 'Phone',         lines: ['(02) 8667-0848'], sub: 'Landline · Metro Manila', action: 'Call now', href: 'tel:+63286670848' },
+  { icon: MapPin, title: 'Office',        lines: ['804 Chaffee St, Moonwalk', 'Parañaque City, Metro Manila'], action: 'Get directions',
+    link: () => ({ href: OFFICE_MAP_URL, target: '_blank', rel: 'noopener noreferrer' }) },
+  { icon: Clock,  title: 'Working hours', lines: ['Monday – Friday', '8:00 AM – 5:00 PM'], sub: 'Closed on weekends and holidays' },
 ]
 
 /* ── Main page ── */
@@ -706,19 +716,26 @@ export default function LandingPage() {
               <Reveal delay={100}>
                 <ul className="mt-8 rounded-2xl bg-white ring-1 ring-slate-200 divide-y divide-slate-100">
                   {CONTACTS.map(c => {
-                    const Wrap = c.href ? 'a' : 'div'
+                    const linkProps = c.link ? c.link() : c.href ? { href: c.href } : null
+                    const Wrap = linkProps ? 'a' : 'div'
                     return (
                       <li key={c.title}>
-                        <Wrap {...(c.href ? { href: c.href } : {})}
-                          className={`group flex items-start gap-3.5 px-4 py-3.5 transition-colors ${c.href ? 'hover:bg-emerald-50/50' : ''}`}>
+                        <Wrap {...(linkProps ?? {})} aria-label={linkProps ? `${c.action}: ${c.lines.join(', ')}` : undefined}
+                          className={`group flex items-start gap-3.5 px-4 py-3.5 transition-colors ${linkProps ? 'hover:bg-emerald-50/50 focus-visible:outline-none focus-visible:bg-emerald-50/60' : ''}`}>
                           <span className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0 transition-transform duration-300 group-hover:scale-110">
                             <c.icon size={17} {...ICON} />
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="block text-xs text-slate-500">{c.title}</span>
-                            {c.lines.map(l => <span key={l} className="block text-sm font-medium text-slate-900 break-words">{l}</span>)}
+                            <span className={`block text-sm font-semibold text-slate-900 break-words ${linkProps ? 'group-hover:text-emerald-700' : ''}`}>{c.lines[0]}</span>
+                            {c.lines.slice(1).map(l => <span key={l} className="block text-sm text-slate-700 break-words">{l}</span>)}
+                            {c.sub && <span className="block mt-0.5 text-xs text-slate-400">{c.sub}</span>}
                           </span>
-                          {c.href && <ArrowRight size={15} {...ICON} className="self-center text-slate-300 transition-all group-hover:text-emerald-600 group-hover:translate-x-0.5" />}
+                          {linkProps && (
+                            <span className="self-center inline-flex items-center gap-1 rounded-full px-2 sm:px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 ring-1 ring-inset ring-emerald-100 whitespace-nowrap transition-colors group-hover:bg-emerald-600 group-hover:text-white group-hover:ring-emerald-600">
+                              <span className="hidden sm:inline">{c.action}</span><ArrowRight size={13} {...ICON} className="transition-transform group-hover:translate-x-0.5" />
+                            </span>
+                          )}
                         </Wrap>
                       </li>
                     )
