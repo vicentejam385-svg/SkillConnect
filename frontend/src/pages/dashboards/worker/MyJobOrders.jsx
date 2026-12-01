@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import {
   RefreshCw, AlertCircle, ClipboardList, FileText, Upload, X, Eye, Camera, Briefcase,
   ChevronLeft, ChevronRight, MapPin, CalendarDays, CalendarCheck2, CheckCircle2, User, Hammer, Clock,
@@ -196,16 +197,17 @@ function ProgressBar({ pct, status }) {
   )
 }
 
+// Rendered on <body> (like the admin modals) so the dimmed background covers the whole page, top bar included
 function Modal({ onBackdrop, children }) {
-  return (
-    <div className="sc-fadein fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm"
+  return createPortal(
+    <div className="sc-fadein fixed inset-0 z-[999] flex items-center justify-center p-4 bg-slate-900/20 backdrop-blur-[1px]"
       onMouseDown={e => { if (onBackdrop && e.target === e.currentTarget) onBackdrop() }}>
       <div role="dialog" aria-modal="true"
         className="sc-modal relative w-full max-w-2xl max-h-[90vh] flex flex-col bg-white rounded-2xl shadow-[0_32px_80px_-20px_rgba(16,24,40,0.45)] overflow-hidden">
         {children}
       </div>
     </div>
-  )
+  , document.body)
 }
 
 function ModalHeader({ job, onClose }) {

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router-dom'
 import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipality } from '@aivangogh/ph-address'
 import {
@@ -899,8 +900,8 @@ export default function MyProfile() {
       )}
 
       {/* ── Delete confirmation ── */}
-      {confirmDel && (
-        <div className="sp-fadein fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm"
+      {confirmDel && createPortal(
+        <div className="sp-fadein fixed inset-0 z-[999] flex items-center justify-center p-4 bg-slate-900/20 backdrop-blur-[1px]"
           onMouseDown={e => { if (e.target === e.currentTarget && !deleting) setConfirmDel(null) }}>
           <div role="alertdialog" aria-modal="true" className="sp-modal w-full max-w-sm bg-white rounded-2xl shadow-[0_32px_80px_-20px_rgba(16,24,40,0.45)] p-6">
             <span className="w-11 h-11 rounded-xl bg-red-50 ring-1 ring-red-100 text-red-600 flex items-center justify-center"><Trash2 size={19} {...ICON} /></span>
@@ -917,7 +918,7 @@ export default function MyProfile() {
             </div>
           </div>
         </div>
-      )}
+      , document.body)}
     </div>
   )
 }
