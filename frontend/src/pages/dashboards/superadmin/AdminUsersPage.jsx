@@ -235,8 +235,11 @@ function Pagination({ page, total, perPage, onPage, onPerPage }) {
 
 // ── Change status modal ────────────────────────────────────────
 function StatusModal({ user, onClose, onSave }) {
-  const currentId = STATUS_OPTIONS.find(s => s.label === (user.status ?? 'Active'))?.id ?? 1
-  const [statusId, setStatusId] = useState(currentId === 1 ? 2 : 1)
+  // Open with the admin's current status selected (by status ID when the list sends it, otherwise by label)
+  const currentId = STATUS_OPTIONS.find(s => String(s.id) === String(user.status_id))?.id
+    ?? STATUS_OPTIONS.find(s => s.label.toLowerCase() === String(user.status ?? 'Active').toLowerCase())?.id
+    ?? 1
+  const [statusId, setStatusId] = useState(currentId)
   const [saving, setSaving]     = useState(false)
   const [error, setError]       = useState('')
 
@@ -282,7 +285,7 @@ function StatusModal({ user, onClose, onSave }) {
             ? 'inline-flex items-center justify-center gap-2 h-9 px-4 text-sm font-medium bg-red-600 hover:bg-red-700 text-white rounded-lg shadow-sm disabled:opacity-60'
             : btnPrimary}>
           {saving && <Loader2 size={16} className="animate-spin" />}
-          {saving ? 'Saving…' : `Set as ${STATUS_OPTIONS.find(s => s.id === statusId)?.label.toLowerCase()}`}
+          {saving ? 'Saving…' : statusId === currentId ? 'Choose a new status' : `Set as ${STATUS_OPTIONS.find(s => s.id === statusId)?.label.toLowerCase()}`}
         </button>
       </div>
     </Modal>
