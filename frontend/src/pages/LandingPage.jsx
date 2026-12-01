@@ -472,7 +472,7 @@ function InquiryModal({ onClose, service }) {
             <span className="w-8 h-8 rounded-lg bg-white ring-1 ring-slate-200 text-emerald-600 flex items-center justify-center flex-shrink-0"><Mail size={15} {...ICON} /></span>
             <span className="break-all">{CONTACTS[0].lines[0]}</span>
           </a>
-          <a href={`tel:${CONTACTS[1].lines[0].replace(/\s/g, '')}`} className="mt-2 flex items-center gap-3 text-sm text-slate-700 hover:text-emerald-700 transition-colors">
+          <a href={CONTACTS[1].href} className="mt-2 flex items-center gap-3 text-sm text-slate-700 hover:text-emerald-700 transition-colors">
             <span className="w-8 h-8 rounded-lg bg-white ring-1 ring-slate-200 text-emerald-600 flex items-center justify-center flex-shrink-0"><Phone size={15} {...ICON} /></span>
             <span>{CONTACTS[1].lines[0]}</span>
           </a>
@@ -518,10 +518,10 @@ const NAV_LINKS = [
 ]
 
 const CONTACTS = [
-  { icon: Mail,   title: 'Email',         lines: ['info@emeraldbuilders.com', 'support@emeraldbuilders.com'], href: 'mailto:info@emeraldbuilders.com' },
-  { icon: Phone,  title: 'Phone',         lines: ['+63 123 456 7890', '+63 456 654 3210'],                    href: 'tel:+631234567890' },
-  { icon: MapPin, title: 'Office',        lines: ['123 Batikan John Avenue, Quezon City, Metro Manila 1010'] },
-  { icon: Clock,  title: 'Working hours', lines: ['Monday – Sunday, 8:00 AM – 6:00 PM'] },
+  { icon: Mail,   title: 'Email',         lines: ['marie.sadiua@yahoo.com'],                                        href: 'mailto:marie.sadiua@yahoo.com' },
+  { icon: Phone,  title: 'Phone',         lines: ['8-667-08-48'],                                                   href: 'tel:+63286670848' },
+  { icon: MapPin, title: 'Office',        lines: ['804 Chaffee St, Moonwalk, Parañaque City, Metro Manila'] },
+  { icon: Clock,  title: 'Working hours', lines: ['Monday – Friday, 8:00 AM – 5:00 PM'] },
 ]
 
 /* ── Main page ── */
