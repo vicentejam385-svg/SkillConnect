@@ -204,6 +204,46 @@ function ChangeList({ log, onMore }) {
   )
 }
 
+// One column of the per-field table (Field Name / Old Value / New Value)
+function FieldCol({ log, kind, onMore }) {
+  const all = getChanges(log)
+  const shown = all.slice(0, MAX_FIELDS)
+  const extra = all.length - shown.length
+  return (
+    <div className="space-y-1.5">
+      {shown.map(c => (
+        <div key={c.field} className="h-6 flex items-center text-xs min-w-0">
+          {kind === 'field'
+            ? <span className="font-medium text-slate-700 whitespace-nowrap">{prettyField(c.field)}</span>
+            : <ValueChip value={kind === 'old' ? c.old : c.new} tone={kind} />}
+        </div>
+      ))}
+      {extra > 0 && (kind === 'field'
+        ? <button onClick={onMore} className="h-6 text-xs font-medium text-emerald-700 hover:text-emerald-800">+{extra} more</button>
+        : <div className="h-6" />)}
+    </div>
+  )
+}
+
+// ── CSV (same columns as the table, no IP address) ─────────────
+const csvCell = v => {
+  const t = isEmpty(v) ? '' : valueText(v)
+  return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t
+}
+const csvStamp = s => `${fmtDate(s)} ${fmtTime(s)}`.trim()
+function logsToCsv(logs) {
+  const head = ['User', 'Role', 'Action', 'Module', 'Field Name', 'Old Value', 'New Value', 'Time Stamp', 'Log ID']
+  const lines = [head]
+  logs.forEach(r => {
+    const base = [r.actor_name, ROLE_LABEL[r.actor_type] ?? r.actor_type, prettyAction(r.action) + (r.status === 'failed' ? ' (Failed)' : ''), moduleLabel(r.module)]
+    const tail = [csvStamp(r.created_at), r.log_code]
+    const changes = getChanges(r)
+    if (!changes.length) lines.push([...base, prettyDesc(r.description) || '—', '', '', ...tail])
+    else changes.forEach(c => lines.push([...base, prettyField(c.field), c.old, c.new, ...tail]))
+  })
+  return '\uFEFF' + lines.map(l => l.map(csvCell).join(',')).join('\r\n')
+}
+
 function SelectBox({ value, onChange, children, className = '', label }) {
   return (
     <div className={`relative ${className}`}>
@@ -419,8 +459,18 @@ export default function AuditLogsPage() {
     setExporting(true)
     setError('')
     try {
-      const res = await api.get(ENDPOINT, { params: { ...buildParams(), export: 'csv' }, responseType: 'blob' })
-      const url = URL.createObjectURL(res.data)
+      // Fetch every page that matches the current filters
+      const all = []
+      let pg = 1, pages = 1
+      do {
+        const d = await apiGet(ENDPOINT, { ...buildParams(), page: pg, per_page: 100 })
+        if (!d?.success) throw new Error(d?.error || 'Export failed.')
+        all.push(...(d.data?.rows ?? []))
+        pages = d.data?.pagination?.pages ?? 1
+        pg++
+      } while (pg <= pages && pg <= 200)
+      const blob = new Blob([logsToCsv(all)], { type: 'text/csv;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
       a.href = url
@@ -429,7 +479,8 @@ export default function AuditLogsPage() {
       a.click()
       a.remove()
       URL.revokeObjectURL(url)
-      load() // the export itself is logged, so refresh to show it
+      // Record the export in the audit log (server file is not used)
+      api.get(ENDPOINT, { params: { ...buildParams(), export: 'csv' }, responseType: 'blob' }).then(() => load(true)).catch(() => {})
     } catch {
       setError('Export failed. Try again.')
     } finally {
@@ -563,8 +614,10 @@ export default function AuditLogsPage() {
                   <tr className="text-left text-xs text-slate-500 bg-slate-50/80 border-b border-slate-100">
                     <th className="px-5 py-2.5 font-medium">User</th>
                     <th className="px-5 py-2.5 font-medium">Action</th>
-                    <th className="px-5 py-2.5 font-medium">Changes</th>
-                    <th className="px-5 py-2.5 font-medium">When</th>
+                    <th className="px-5 py-2.5 font-medium">Field Name</th>
+                    <th className="px-5 py-2.5 font-medium">Old Value</th>
+                    <th className="px-5 py-2.5 font-medium">New Value</th>
+                    <th className="px-5 py-2.5 font-medium">Time Stamp</th>
                     <th className="px-5 py-2.5 font-medium text-right">Details</th>
                   </tr>
                 </thead>
@@ -587,7 +640,13 @@ export default function AuditLogsPage() {
                           {r.status === 'failed' && <ResultBadge status="failed" />}
                         </div>
                       </td>
-                      <td className="px-5 py-3.5 max-w-[420px]"><ChangeList log={r} onMore={() => setSelected(r)} /></td>
+                      {getChanges(r).length ? (<>
+                        <td className="px-5 py-3.5"><FieldCol log={r} kind="field" onMore={() => setSelected(r)} /></td>
+                        <td className="px-5 py-3.5"><FieldCol log={r} kind="old" /></td>
+                        <td className="px-5 py-3.5"><FieldCol log={r} kind="new" /></td>
+                      </>) : (
+                        <td colSpan={3} className="px-5 py-3.5 text-sm text-slate-400 max-w-[420px]">{prettyDesc(r.description) || 'No field changes'}</td>
+                      )}
                       <td className="px-5 py-3.5 whitespace-nowrap">
                         <p className="text-slate-700 tabular-nums">{fmtDate(r.created_at)}</p>
                         <p className="text-xs text-slate-500 tabular-nums">{fmtTime(r.created_at)} · {r.log_code}</p>
