@@ -370,7 +370,7 @@ export default function LoginPage() {
 
             <p className="mt-8 text-center text-sm text-slate-500">
               New to Emerald Builders?{' '}
-              <button onClick={() => navigate('/')} className="font-semibold text-emerald-700 hover:text-emerald-800">
+              <button onClick={() => navigate('/', { state: { openInquiry: true } })} className="font-semibold text-emerald-700 hover:text-emerald-800">
                 Send us an inquiry
               </button>
             </p>

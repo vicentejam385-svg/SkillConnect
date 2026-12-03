@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipality } from '@aivangogh/ph-address'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { validateEmail, validateMobile } from '../utils/validators'
 import {
   HardHat, ClipboardList, ArrowRight, CheckCircle2, Building2, Wrench, Shield, Send,
@@ -567,6 +567,14 @@ export default function LandingPage() {
   }
   const openQuote = (service = '') => { setMobileMenuOpen(false); setQuoteService(typeof service === 'string' ? service : ''); setQuoteOpen(true) }
   const closeQuote = useCallback(() => setQuoteOpen(false), [])
+  // "Send us an inquiry" on the sign-in page opens the inquiry form right away
+  const location = useLocation()
+  useEffect(() => {
+    if (location.state?.openInquiry) {
+      openQuote()
+      navigate('.', { replace: true, state: null })   // so a refresh or Back doesn't open it again
+    }
+  }, [location.state])
 
   const solidNav = scrolled || mobileMenuOpen
   const showSticky = pastHero && !quoteOpen

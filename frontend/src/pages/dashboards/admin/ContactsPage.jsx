@@ -899,9 +899,6 @@ export default function ContactsPage() {
           <h1 className="text-2xl sm:text-[28px] font-semibold text-slate-900 tracking-tight">Contacts</h1>
           <p className="text-sm text-slate-500 mt-1">Clients and organisations you work with.</p>
         </div>
-        <button onClick={() => setShowForm(true)} className={`${btnPrimary} self-start sm:self-auto`}>
-          <UserPlus size={16} {...ICON} /> New contact
-        </button>
       </div>
 
       {/* Main card */}
@@ -976,8 +973,7 @@ export default function ContactsPage() {
             <EmptyState icon={Search} title="No matching contacts" text="Try a different search or remove a filter."
               action={<button onClick={clearFilters} className={btnSecondary}>Clear filters</button>} />
           ) : (
-            <EmptyState icon={Users} title="No contacts yet" text="Add your first client to start creating job orders."
-              action={<button onClick={() => setShowForm(true)} className={btnPrimary}><UserPlus size={16} {...ICON} /> New contact</button>} />
+            <EmptyState icon={Users} title="No contacts yet" text="Clients are added here automatically once their inquiry is marked as Won." />
           )
         ) : (
           <>
@@ -1098,9 +1094,6 @@ export default function ContactsPage() {
         />
       )}
 
-      {showForm && (
-        <NewContactModal form={form} f={f} setAddr={setAddr} errors={errors} saving={saving} onClose={closeForm} onSubmit={handleCreate} />
-      )}
     </div>
   )
 }
