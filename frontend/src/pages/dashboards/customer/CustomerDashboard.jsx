@@ -88,9 +88,9 @@ function ClientGuide({ step, onStep, onClose }) {
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
   return createPortal(
-    <div className="fixed inset-0 z-[999] flex items-end sm:items-center justify-center sm:justify-end p-3 sm:p-6 bg-slate-900/20 backdrop-blur-[1px]"
+    <div className="fixed inset-0 z-[999] flex items-center justify-center p-4 sm:p-6 bg-slate-900/20 backdrop-blur-[1px]"
       role="dialog" aria-modal="true" aria-labelledby="cx-guide-title">
-      <div className="relative w-full sm:w-[400px] bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden">
+      <div className="relative w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden">
         <div className="absolute top-0 left-0 right-0 h-1 bg-slate-100">
           <div className="h-full bg-emerald-500 transition-all duration-300" style={{ width: `${((step + 1) / GUIDE_STEPS.length) * 100}%` }} />
         </div>
