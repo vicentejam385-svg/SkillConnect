@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import {
   RefreshCw, AlertCircle, Pencil, Lock, KeyRound, Eye, EyeOff, Mail, Phone, MapPin, User, Check, X,
-  ShieldCheck, BadgeCheck, CalendarDays, ClipboardList, MessageSquare, Clock, Hash, Circle, Camera,
+  ShieldCheck, BadgeCheck, CalendarDays, ClipboardList, MessageSquare, Clock, Hash, Circle, Camera, BookOpen,
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
 import { useLocation } from 'react-router-dom'
@@ -289,7 +289,7 @@ export default function CustomerProfilePage() {
             <div className="min-w-0 flex-1 sm:pb-1">
               {loading ? <><Skel className="h-6 w-52" /><Skel className="h-4 w-40 mt-2" /></> : <>
                 <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight truncate">{fullName}</h1>
-                <p className="text-sm text-slate-500 truncate mt-0.5">{email || 'Customer account'}</p>
+                <p className="text-sm text-slate-500 truncate mt-0.5">{email || 'Client account'}</p>
               </>}
             </div>
             {!loading && (
@@ -298,8 +298,12 @@ export default function CustomerProfilePage() {
                   <Circle size={7} fill="currentColor" strokeWidth={0} />{status}
                 </span>
                 <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-slate-50 ring-1 ring-inset ring-slate-200 text-slate-600 text-xs font-medium">
-                  <User size={12} {...ICON} />Customer
+                  <User size={12} {...ICON} />Client
                 </span>
+                <button type="button" onClick={() => window.dispatchEvent(new Event('sc-open-guide'))}
+                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-white ring-1 ring-inset ring-emerald-200 text-emerald-700 text-xs font-semibold hover:bg-emerald-50">
+                  <BookOpen size={12} {...ICON} />User guide
+                </button>
                 {code && (
                   <span className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-slate-50 ring-1 ring-inset ring-slate-200 text-slate-600 text-xs font-medium tabular-nums">
                     <Hash size={12} {...ICON} />{code}
