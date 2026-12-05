@@ -1,4 +1,5 @@
 // src/context/AuthContext.jsx
+import { TAB_OUT, accountOf } from '../utils/tabSession'   // must be first: each tab keeps its own sign-in
 import { createContext, useContext, useState, useEffect } from 'react'
 import { apiGet, apiPost, BASE_URL } from '../utils/api'
 import { getDeviceSig } from '../utils/deviceSig'
@@ -6,18 +7,19 @@ import { getDeviceSig } from '../utils/deviceSig'
 const AuthContext = createContext(null)
 const SESSION_CHECK_MS = 5000    // how often to check that this is still the active sign-in (5 seconds)
 
-// ── One tab at a time ──────────────────────────────────────────
-// The newest tab with the account open is the active one. An older tab is sent to
-// the login page right away (that tab only; the newest tab keeps working).
+// ── One tab at a time, per account ─────────────────────────────
+// The newest tab with the SAME account open is the active one. An older tab with that
+// account is sent to the login page. A different account (e.g. admin in one tab and
+// client in another) is not affected: each tab keeps its own sign-in (utils/tabSession.js).
 const TAB_ID  = Math.random().toString(36).slice(2) + Date.now().toString(36)
 const TAB_KEY = 'sc_active_tab'
 // Pages anyone can open without signing in (they never take over the signed-in tab)
 const PUBLIC_PATHS = ['/', '/login', '/forgot-password', '/inquiry-response']
-const TAB_OUT = 'sc_tab_signed_out'   // sessionStorage (this tab only)
 export const TAB_REASON_KEY = 'sc_tab_reason'
 const tabSignedOut = () => { try { return sessionStorage.getItem(TAB_OUT) === '1' } catch { return false } }
-function claimTab() {
-  try { localStorage.setItem(TAB_KEY, JSON.stringify({ id: TAB_ID, at: Date.now() })) } catch { /* ignore */ }
+const keyOf = u => (u ? `${u.loginRole || u.type || ''}:${u.id ?? ''}` : '')
+function claimTab(acct) {
+  try { localStorage.setItem(TAB_KEY, JSON.stringify({ id: TAB_ID, acct, at: Date.now() })) } catch { /* ignore */ }
 }
 
 export function AuthProvider({ children }) {
@@ -74,19 +76,25 @@ export function AuthProvider({ children }) {
     if (!user?.token) return
     const path = window.location.pathname
     if (PUBLIC_PATHS.some(p => p === '/' ? path === '/' : path.startsWith(p))) return
-    claimTab()
+    const mine = keyOf(user)
+    claimTab(mine)
     const onStorage = e => {
       if (e.key === TAB_KEY && e.newValue) {
         try {
-          if (JSON.parse(e.newValue).id !== TAB_ID) {
+          const other = JSON.parse(e.newValue)
+          // Only a newer tab with the SAME account takes over this tab
+          if (other.id !== TAB_ID && other.acct === mine) {
             try { sessionStorage.setItem(TAB_OUT, '1'); sessionStorage.setItem(TAB_REASON_KEY, 'other_tab') } catch { /* ignore */ }
             setUser(null)
             window.location.replace('/login')
           }
         } catch { /* ignore */ }
       }
-      // Signed out in another tab → signed out here too
-      if (e.key === 'sc_user' && !e.newValue) setUser(null)
+      // The same account signed out in another tab → signed out here too
+      if (e.key === 'sc_user' && !e.newValue && accountOf(e.oldValue) === mine) {
+        try { sessionStorage.removeItem('sc_user'); sessionStorage.setItem(TAB_OUT, '1') } catch { /* ignore */ }
+        setUser(null)
+      }
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
