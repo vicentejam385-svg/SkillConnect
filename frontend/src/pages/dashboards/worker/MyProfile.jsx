@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router-dom'
-import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipality } from '@aivangogh/ph-address'
+import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipality } from '../../../utils/phAddress'
 import {
   RefreshCw, CheckCircle2, AlertCircle, User, Eye, EyeOff, FileText, Upload, X, Check,
   Mail, Phone, MapPin, Wrench, Lock, ShieldCheck, Trash2, Sparkles, Pencil, Camera,

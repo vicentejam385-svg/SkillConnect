@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
 import { createPortal } from 'react-dom'
-import { getMunicipalitiesByProvince, getBarangaysByMunicipality } from '@aivangogh/ph-address'
+import { getMunicipalitiesByProvince, getBarangaysByMunicipality } from '../../../utils/phAddress'
 import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
 const ICON = { strokeWidth: 1.75 }

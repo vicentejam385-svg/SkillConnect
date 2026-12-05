@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
 import { useLocation } from 'react-router-dom'
-import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipality } from '@aivangogh/ph-address'
+import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipality } from '../../../utils/phAddress'
 import {
   ICON, MIN_SKELETON_MS, Skel, Toast, useToast, inputCls, labelCls, btnPrimary, btnSecondary, getCustomerInfo,
 } from './CustomerUI'

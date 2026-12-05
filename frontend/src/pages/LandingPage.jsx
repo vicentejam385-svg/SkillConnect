@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipality } from '@aivangogh/ph-address'
+import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipality } from '../utils/phAddress'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { validateEmail, validateMobile } from '../utils/validators'
 import {

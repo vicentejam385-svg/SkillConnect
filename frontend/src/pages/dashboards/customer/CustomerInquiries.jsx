@@ -4,7 +4,7 @@ import {
   MessageSquare, MapPin, Calendar, Phone, Mail, FileText, Plus, Search, Eye, User, Wrench, ClipboardList, Hash, RefreshCw, AlertCircle, ChevronDown,
 } from 'lucide-react'
 import { apiGet, apiPost } from '../../../utils/api'
-import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipality } from '@aivangogh/ph-address'
+import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipality } from '../../../utils/phAddress'
 import {
   ICON, MIN_SKELETON_MS, Skel, Toast, useToast, Modal, ModalHeader, PageHeader, EmptyState, Pill,
   inputCls, labelCls, btnPrimary, btnSecondary, btnSmSecondary, fmtDate, getCustomerInfo,
