@@ -3,12 +3,14 @@
 // PUBLIC (no login): the page the email buttons open.
 //   GET  ?t=<private link>                       → the inquiry summary and the current answer
 //   POST { t, answer: 'proceed' | 'cancel' }     → save the customer's answer
-// "Yes, proceed" can still be changed until the admin decides (or the link expires).
+// "Yes, proceed" is final: the inquiry is marked Won right away (client account + Pending job order,
+//   login details emailed for a new account). See helpers/inquiry-won.php.
 // "No, cancel" is final: the inquiry is closed as Lost right away, so it can't be marked Won.
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../middleware/audit.php';
 require_once __DIR__ . '/../../helpers/inquiry-confirm.php';
+require_once __DIR__ . '/../../helpers/inquiry-won.php';
 
 handleCors();
 header('Content-Type: application/json');
@@ -63,6 +65,30 @@ try {
     $state = inquiryAnswerState($inq);
     if ($state === 'closed')  irFail('Our team has already reviewed this inquiry, so the answer can no longer be changed.', 409, ['inquiry' => irPublic($inq)]);
     if ($state === 'expired') irFail('This link has expired. Please contact us to continue with your inquiry.', 410, ['inquiry' => irPublic($inq)]);
+
+    if ($answer === 'proceed') {
+        $res = inquiryAutoWon($pdo, (int)$inq['id']);
+        $inq = inquiryFindByToken($pdo, $token);
+        if (!$res['ok'] && $res['reason'] === 'decided') {
+            irFail('Our team has already reviewed this inquiry, so the answer can no longer be changed.', 409, ['inquiry' => irPublic($inq)]);
+        }
+        if (!$res['ok']) {
+            // Could not finish it here (e.g. the email belongs to a staff account): keep the answer for the admin
+            $pdo->prepare("UPDATE inquiries SET customer_answer = 'proceed', customer_answer_at = ? WHERE id = ? AND status_id = ?")
+                ->execute([jobOrderNow(), $inq['id'], INQ_STATUS_NEW]);
+            $inq = inquiryFindByToken($pdo, $token);
+            echo json_encode(['success' => true, 'message' => 'Thank you! Our team will review your inquiry and contact you soon.', 'inquiry' => irPublic($inq)]);
+            exit;
+        }
+        echo json_encode([
+            'success' => true,
+            'message' => $res['new_account']
+                ? 'Thank you! Your inquiry has been accepted. We sent your SkillConnect login details to your email so you can follow your project.'
+                : 'Thank you! Your inquiry has been accepted and added to your SkillConnect account. Sign in to follow your project.',
+            'inquiry' => irPublic($inq),
+        ]);
+        exit;
+    }
 
     if ($inq['customer_answer'] !== $answer) {
         $now = jobOrderNow();

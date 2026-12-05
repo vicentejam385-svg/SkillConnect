@@ -81,7 +81,9 @@ export default function InquiryResponse() {
           <Message icon={inq.answer === 'proceed' ? CheckCircle2 : XCircle} tone={inq.answer === 'proceed' ? 'green' : 'slate'}
             title={inq.answer === 'proceed' ? 'Thank you!' : 'Inquiry cancelled'} text={done}
             foot={inq.answer === 'proceed'
-              ? `You can change your answer using the same email link until our team reviews inquiry ${inq.inquiry_code}.`
+              ? (inq.decision === 'won'
+                  ? `Inquiry ${inq.inquiry_code} is now accepted. Our team will contact you about the schedule.`
+                  : `You can change your answer using the same email link until our team reviews inquiry ${inq.inquiry_code}.`)
               : `Inquiry ${inq.inquiry_code} is now closed. If this was a mistake, please contact us or send a new inquiry.`} />
         ) : (
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
@@ -104,7 +106,7 @@ export default function InquiryResponse() {
                 <p className="flex items-start gap-2.5 text-sm text-slate-700">
                   <CheckCircle2 size={18} {...ICON} className="text-emerald-600 flex-shrink-0 mt-0.5" />
                   {inq.decision === 'won'
-                    ? 'Our team has accepted your inquiry. Please check your email for your SkillConnect login details.'
+                    ? 'Your inquiry has been accepted. Sign in to SkillConnect to follow your project. New clients receive their login details by email.'
                     : inq.answer === 'cancel'
                       ? 'You cancelled this inquiry, so it is now closed. If this was a mistake, please contact us or send a new inquiry.'
                       : 'Our team has already reviewed this inquiry. Please contact us if you have any questions.'}
