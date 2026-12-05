@@ -544,7 +544,7 @@ function Field({ label, required, error, hint, icon: Icon, className = '', child
 
 // ── Inquiries Page ─────────────────────────────────────────────
 const EMPTY_FORM = {
-  first_name: '', middle_initial: '', last_name: '', suffix: '', email: '', mobile: '+63',
+  first_name: '', middle_name: '', last_name: '', suffix: '', email: '', mobile: '+63',
   province: '1300000000', city: '', barangay: '', house_street: '', description: '', reason: '', status_id: '',
   source: 'walk_in',
 }
@@ -659,7 +659,7 @@ export default function InquiriesPage() {
     const nameOk = /^[A-Za-zÀ-ÖØ-öø-ÿ]+(['\-\s][A-Za-zÀ-ÖØ-öø-ÿ]+)*$/
     if (!form.first_name.trim()) e.first_name = 'First name is required.'
     else if (!nameOk.test(form.first_name.trim())) e.first_name = 'First name must contain letters only.'
-    if (!form.middle_initial.trim()) e.middle_initial = 'Middle initial is required.'
+    if (form.middle_name.trim() && !nameOk.test(form.middle_name.trim())) e.middle_name = 'Middle name must contain letters only.'
     if (!form.last_name.trim()) e.last_name = 'Last name is required.'
     else if (!nameOk.test(form.last_name.trim())) e.last_name = 'Last name must contain letters only.'
     if (!/^\+639\d{9}$/.test(form.mobile.trim())) e.mobile = 'Enter a valid PH mobile number (+639XXXXXXXXX).'
@@ -690,15 +690,15 @@ export default function InquiriesPage() {
     const cityName = filteredCities.find(c => c.psgcCode === form.city)?.name ?? ''
     const address = [form.house_street, form.barangay, cityName, provinceName].filter(Boolean).join(', ')
 
-    const mi        = form.middle_initial.trim().replace(/\.$/, '').toUpperCase()
-    const firstFull = `${form.first_name.trim()} ${mi}.`
+    const firstFull = form.first_name.trim()
+    const middle    = form.middle_name.trim()
     const lastFull  = [form.last_name.trim(), form.suffix.trim()].filter(Boolean).join(' ')
 
     setSaving(true)
     try {
       const res = await fetch('https://saddlebrown-swan-877763.hostingersite.com/backend/api/inquiries/create.php', {
         method: 'POST', headers: authHeaders(),
-        body: JSON.stringify({ ...form, first_name: firstFull, last_name: lastFull, address, confirm_duplicate: confirmDuplicate || undefined }),
+        body: JSON.stringify({ ...form, first_name: firstFull, middle_name: middle, last_name: lastFull, address, confirm_duplicate: confirmDuplicate || undefined }),
       })
       const data = await res.json()
       // Same person already has an open inquiry: ask first
@@ -1076,10 +1076,9 @@ function NewInquiryModal({ form, setForm, setErrors, f, errors = {}, saving, onC
               <Err k="first_name" />
             </div>
             <div>
-              <label className={label}>Middle initial {req}</label>
-              <input className={input('middle_initial')} value={form.middle_initial} maxLength={2} placeholder="S"
-                onChange={e => f('middle_initial', e.target.value.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase())} />
-              <Err k="middle_initial" />
+              <label className={label}>Middle name <span className="text-xs font-normal text-slate-400">(optional)</span></label>
+              <input className={input('middle_name')} value={form.middle_name} onChange={e => f('middle_name', cleanName(e.target.value))} placeholder="Santos" maxLength={50} />
+              <Err k="middle_name" />
             </div>
             <div className="flex gap-3">
               <div className="flex-1 min-w-0">
