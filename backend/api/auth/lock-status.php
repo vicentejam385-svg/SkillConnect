@@ -1,6 +1,6 @@
 <?php
 // backend/api/auth/lock-status.php
-// GET — is THIS browser locked from signing in? (asked by the login page on load)
+// GET ?sig=<device signature> — is THIS device locked from signing in? (asked by the login page on load)
 // Reply: { success, locked, locked_until (unix seconds), retry_after (seconds) }
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../config/db.php';
@@ -12,7 +12,7 @@ header('Cache-Control: no-store');
 
 try {
     $pdo   = getDB();
-    $until = browserLockedUntil($pdo, browserFingerprint());
+    $until = browserLockedUntil($pdo, browserFingerprint($_GET['sig'] ?? null));
     $now   = time();
     $locked = $until && $until > $now;
     echo json_encode([

@@ -24,7 +24,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 // language and network), so the lock stays after a refresh, in a private /
 // incognito window, or after clearing the browser's data.
 // 5 wrong passwords for an account = THIS BROWSER can't sign in to ANY account
-// for 15 minutes. Other browsers and other phones/computers are not affected.
+// for 15 minutes. Other phones/computers are not affected (device signature, helpers/browser-lock.php).
 // Username and email share one counter (key = user:<id>).
 // Saved in the login_attempts table (sql/12_login_attempts.sql).
 // The login page asks api/auth/lock-status.php on load, so the form stays frozen.
@@ -39,7 +39,7 @@ function rlKey(?array $row, string $credential): string {
 require_once __DIR__ . '/../../helpers/browser-lock.php';   // browserFingerprint(), browserLockedUntil()
 
 function rlDevice(array $body): string {
-    return browserFingerprint();
+    return browserFingerprint(isset($body['device_sig']) ? (string)$body['device_sig'] : null);
 }
 
 function rlNow(): DateTime { return new DateTime('now', new DateTimeZone('Asia/Manila')); }

@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { apiGet, SIGNOUT_REASON_KEY } from '../utils/api'
+import { getDeviceSig } from '../utils/deviceSig'
 import {
   Eye, EyeOff, AlertCircle, ArrowRight, ArrowLeft, HardHat, User, Lock, Loader2, MonitorSmartphone,
   ClipboardList, CalendarDays, LineChart,
@@ -76,7 +77,7 @@ export default function LoginPage() {
   // Ask the server if this browser is locked (on load, and again when the timer ends)
   const checkLock = async () => {
     try {
-      const d = await apiGet('/api/auth/lock-status.php')
+      const d = await apiGet('/api/auth/lock-status.php', { sig: await getDeviceSig() })
       if (d?.locked && d.locked_until) lockUntil(d.locked_until * 1000)
       else { setLockedUntil(null); saveLocalLock(null); setAttemptsLeft(MAX_ATTEMPTS) }
     } catch { /* keep what we have */ }

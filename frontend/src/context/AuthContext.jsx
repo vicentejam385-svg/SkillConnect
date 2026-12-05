@@ -1,6 +1,7 @@
 // src/context/AuthContext.jsx
 import { createContext, useContext, useState, useEffect } from 'react'
 import { apiGet, apiPost, BASE_URL } from '../utils/api'
+import { getDeviceSig } from '../utils/deviceSig'
 
 const AuthContext = createContext(null)
 const SESSION_CHECK_MS = 5000    // how often to check that this is still the active sign-in (5 seconds)
@@ -112,6 +113,7 @@ export function AuthProvider({ children }) {
     const data = await apiPost('/api/auth/login.php', {
       username: credential,
       password,
+      device_sig: await getDeviceSig(),   // the sign-in lock is per device
     })
 
     // Backend always returns { success, token, user: { ..., type: 'client'|'worker'|'admin'|'super_admin' } }
