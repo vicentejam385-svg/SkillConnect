@@ -545,7 +545,7 @@ function Field({ label, required, error, hint, icon: Icon, className = '', child
 // ── Inquiries Page ─────────────────────────────────────────────
 const EMPTY_FORM = {
   first_name: '', middle_initial: '', last_name: '', suffix: '', email: '', mobile: '+63',
-  province: '', city: '', barangay: '', house_street: '', description: '', reason: '', status_id: '',
+  province: '1300000000', city: '', barangay: '', house_street: '', description: '', reason: '', status_id: '',
   source: 'walk_in',
 }
 
@@ -677,6 +677,7 @@ export default function InquiriesPage() {
   const handleCreate = async (confirmDuplicate = false) => {
     if (saving) return
     const errs = validate()
+    setErrors(errs)
     if (Object.keys(errs).length) {
       showToast(Object.values(errs)[0], 'error')
       return
@@ -1015,137 +1016,159 @@ export default function InquiriesPage() {
       )}
 
       {showForm && (
-        <NewInquiryModal form={form} setForm={setForm} f={f} errors={errors} saving={saving} onClose={closeForm} onSubmit={() => handleCreate(false)} services={services} />
+        <NewInquiryModal form={form} setForm={setForm} setErrors={setErrors} f={f} errors={errors} saving={saving} onClose={closeForm} onSubmit={() => handleCreate(false)} services={services} />
       )}
     </div>
   )
 }
 
-// ── New inquiry modal (original layout) ────────────────────────
-function NewInquiryModal({ form, setForm, f, saving, onClose, onSubmit, services }) {
-  const filteredCities    = form.province ? getMunicipalitiesByProvince(form.province) : []
+// ── New inquiry modal (same look as the landing page inquiry form) ──
+function NewInquiryModal({ form, setForm, setErrors, f, errors = {}, saving, onClose, onSubmit, services }) {
+  const NCR = '1300000000'
+  const filteredCities    = getMunicipalitiesByProvince(NCR)
   const filteredBarangays = form.city ? getBarangaysByMunicipality(form.city) : []
-  const inputCls = "w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-lg bg-white text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-300 focus:border-emerald-400 disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
-  const labelCls = "block text-sm font-semibold text-gray-700 mb-1.5"
-  const req = <span className="text-red-500"> *</span>
+
+  // Metro Manila only, like the landing page; Esc closes; page behind does not scroll
+  useEffect(() => { if (form.province !== NCR) setForm(p => ({ ...p, province: NCR })) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const onKey = e => e.key === 'Escape' && onClose()
+    document.addEventListener('keydown', onKey)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev }
+  }, [onClose])
+
+  const input = key => `w-full h-11 px-3.5 text-sm rounded-lg bg-white text-slate-900 placeholder-slate-400 border transition-colors focus:outline-none focus:ring-2 disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed
+    ${errors[key] ? 'border-red-300 focus:border-red-500 focus:ring-red-500/20' : 'border-slate-200 hover:border-slate-300 focus:border-emerald-500 focus:ring-emerald-500/20'}`
+  const label = 'block text-sm font-medium text-slate-700 mb-1.5'
+  const req = <span className="text-red-500">*</span>
+  const Err = ({ k }) => errors[k] ? <p className="text-red-600 text-xs mt-1.5 flex items-start gap-1"><AlertCircle size={12} {...ICON} className="mt-0.5 flex-shrink-0" />{errors[k]}</p> : null
+  const Chev = () => <ChevronDown size={16} {...ICON} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+  const cleanName = v => v.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ' -]/g, '').replace(/ {2,}/g, ' ').slice(0, 50)
 
   return createPortal(
-    <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[999] flex items-end sm:items-center justify-center sm:p-4">
       <div className="absolute inset-0 bg-slate-900/20 backdrop-blur-[1px]" onClick={onClose} />
-      <div className="relative w-full max-w-2xl bg-white rounded-2xl shadow-2xl z-10 max-h-[92vh] overflow-y-auto custom-scroll">
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 text-gray-400 hover:text-gray-700 p-1.5 rounded-lg hover:bg-gray-100 transition-colors"
-        >
-          <X size={18} />
-        </button>
+      <div role="dialog" aria-modal="true" aria-label="New inquiry"
+        className="relative w-full sm:max-w-2xl max-h-[92vh] bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+        <div className="sm:hidden mx-auto mt-2.5 w-10 h-1.5 rounded-full bg-slate-200" />
 
-        <div className="px-5 pt-8 pb-6 sm:px-8 sm:pb-8">
-          {/* Title */}
-          <div className="text-center mb-6">
-            <h3 className="text-2xl font-bold text-gray-900">New inquiry</h3>
-            <p className="text-sm text-gray-500 mt-1">Record a customer's request. You can mark it won once you agree.</p>
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 px-5 sm:px-8 pt-4 sm:pt-7 pb-4 border-b border-slate-100">
+          <div className="flex items-start gap-3.5">
+            <span className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0"><Send size={18} {...ICON} /></span>
+            <div>
+              <h3 className="text-lg sm:text-xl font-semibold text-slate-900">New inquiry</h3>
+              <p className="text-sm text-slate-500 mt-0.5">Record a client's request. You can mark it won once you agree.</p>
+            </div>
           </div>
+          <button onClick={onClose} aria-label="Close" className="p-2 -mr-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors">
+            <X size={20} {...ICON} />
+          </button>
+        </div>
 
-          <div className="space-y-4">
-            {/* First name | Middle initial */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className={labelCls}>First Name{req}</label>
-                <input className={inputCls} value={form.first_name} onChange={e => f('first_name', e.target.value)} placeholder="First Name" />
-              </div>
-              <div>
-                <label className={labelCls}>Middle Initial{req}</label>
-                <input className={inputCls} value={form.middle_initial} maxLength={2} placeholder="e.g. A."
-                  onChange={e => f('middle_initial', e.target.value.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase())} />
-              </div>
-            </div>
-
-            {/* Last name + Suffix | Mobile */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="grid grid-cols-[1fr_88px] gap-3">
-                <div>
-                  <label className={labelCls}>Last Name{req}</label>
-                  <input className={inputCls} value={form.last_name} onChange={e => f('last_name', e.target.value)} placeholder="Last Name" />
-                </div>
-                <div>
-                  <label className={labelCls}>Suffix</label>
-                  <input className={inputCls} value={form.suffix} maxLength={10} placeholder="e.g. Jr."
-                    onChange={e => f('suffix', e.target.value)} />
-                </div>
-              </div>
-              <div>
-                <label className={labelCls}>Mobile Number{req}</label>
-                <input className={inputCls} value={form.mobile} maxLength={13} placeholder="+639XXXXXXXXX"
-                  onChange={e => {
-                    let val = e.target.value
-                    if (!val.startsWith('+63')) val = '+63'
-                    let digits = val.slice(3).replace(/\D/g, '')
-                    if (digits.startsWith('0')) digits = digits.slice(1)
-                    f('mobile', '+63' + digits.slice(0, 10))
-                  }} />
-              </div>
-            </div>
-
-            {/* Email */}
+        {/* Form */}
+        <div className="flex-1 overflow-y-auto custom-scroll px-5 sm:px-8 py-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-5">
             <div>
-              <label className={labelCls}>Email Address{req}</label>
-              <input type="email" className={inputCls} value={form.email} onChange={e => f('email', e.target.value)} placeholder="Email" />
+              <label className={label}>First name {req}</label>
+              <input className={input('first_name')} value={form.first_name} onChange={e => f('first_name', cleanName(e.target.value))} placeholder="Juan" maxLength={50} />
+              <Err k="first_name" />
             </div>
-
-            {/* Province */}
             <div>
-              <label className={labelCls}>Province{req}</label>
-              <select className={inputCls} value={form.province}
-                onChange={e => setForm(p => ({ ...p, province: e.target.value, city: '', barangay: '' }))}>
-                <option value="">Select province...</option>
-                <option value="1300000000">Metro Manila</option>
-              </select>
+              <label className={label}>Middle initial {req}</label>
+              <input className={input('middle_initial')} value={form.middle_initial} maxLength={2} placeholder="S"
+                onChange={e => f('middle_initial', e.target.value.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase())} />
+              <Err k="middle_initial" />
+            </div>
+            <div className="flex gap-3">
+              <div className="flex-1 min-w-0">
+                <label className={label}>Last name {req}</label>
+                <input className={input('last_name')} value={form.last_name} onChange={e => f('last_name', cleanName(e.target.value))} placeholder="Dela Cruz" maxLength={50} />
+                <Err k="last_name" />
+              </div>
+              <div className="w-24">
+                <label className={label}>Suffix</label>
+                <input className={input('suffix')} value={form.suffix} maxLength={4} placeholder="Jr."
+                  onChange={e => f('suffix', e.target.value.replace(/[^A-Za-z.]/g, '').slice(0, 4))} />
+              </div>
+            </div>
+            <div>
+              <label className={label}>Mobile number {req}</label>
+              <input className={input('mobile')} value={form.mobile} inputMode="tel" maxLength={13} placeholder="+639XXXXXXXXX"
+                onChange={e => {
+                  let val = e.target.value
+                  if (!val.startsWith('+63')) val = '+63'
+                  let digits = val.slice(3).replace(/\D/g, '')
+                  if (digits.startsWith('0')) digits = digits.slice(1)
+                  f('mobile', '+63' + digits.slice(0, 10))
+                }} />
+              <Err k="mobile" />
+            </div>
+            <div className="sm:col-span-2">
+              <label className={label}>Email address {req}</label>
+              <input type="email" className={input('email')} value={form.email} onChange={e => f('email', e.target.value.replace(/\s/g, '').slice(0, 254))} placeholder="name@email.com" />
+              <Err k="email" />
             </div>
 
-            {/* City | Barangay */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className={labelCls}>City / Municipality{req}</label>
-                <select className={inputCls} value={form.city} disabled={!form.province}
-                  onChange={e => setForm(p => ({ ...p, city: e.target.value, barangay: '' }))}>
-                  <option value="">Select city...</option>
+            <div className="sm:col-span-2 pt-1">
+              <p className="text-sm font-semibold text-slate-900 flex items-center gap-2"><MapPin size={15} {...ICON} className="text-emerald-600" />Project address</p>
+            </div>
+            <div className="sm:col-span-2">
+              <label className={label}>Province {req}</label>
+              <div className="w-full h-11 px-3.5 text-sm rounded-lg bg-slate-50 text-slate-700 border border-slate-200 flex items-center cursor-default" aria-readonly="true">
+                Metro Manila (NCR)
+              </div>
+              <p className="mt-1.5 text-xs text-slate-500">Projects are accepted within Metro Manila only.</p>
+            </div>
+            <div>
+              <label className={label}>City / municipality {req}</label>
+              <div className="relative">
+                <select className={`${input('city')} appearance-none pr-9 cursor-pointer`} value={form.city}
+                  onChange={e => { setForm(p => ({ ...p, province: NCR, city: e.target.value, barangay: '' })); setErrors?.(er => ({ ...er, city: undefined })) }}>
+                  <option value="">Select city</option>
                   {filteredCities.map(c => <option key={c.psgcCode} value={c.psgcCode}>{c.name}</option>)}
                 </select>
+                <Chev />
               </div>
-              <div>
-                <label className={labelCls}>Barangay{req}</label>
-                <select className={inputCls} value={form.barangay} disabled={!form.city}
+              <Err k="city" />
+            </div>
+            <div>
+              <label className={label}>Barangay {req}</label>
+              <div className="relative">
+                <select className={`${input('barangay')} appearance-none pr-9 cursor-pointer`} value={form.barangay} disabled={!form.city}
                   onChange={e => f('barangay', e.target.value)}>
-                  <option value="">Select barangay...</option>
+                  <option value="">{form.city ? 'Select barangay' : 'Choose a city first'}</option>
                   {filteredBarangays.map(b => <option key={b.name} value={b.name}>{b.name}</option>)}
                 </select>
+                <Chev />
               </div>
+              <Err k="barangay" />
+            </div>
+            <div className="sm:col-span-2">
+              <label className={label}>House no. and street {req}</label>
+              <input className={input('house_street')} value={form.house_street} onChange={e => f('house_street', e.target.value.slice(0, 150))} placeholder="123 Rizal Street" maxLength={150} />
+              <Err k="house_street" />
             </div>
 
-            {/* House & street */}
-            <div>
-              <label className={labelCls}>House No. &amp; Street{req}</label>
-              <input className={inputCls} value={form.house_street} onChange={e => f('house_street', e.target.value)} placeholder="e.g. 123 Rizal Street" />
+            <div className="sm:col-span-2">
+              <label className={label}>Service {req}</label>
+              <div className="relative">
+                <select className={`${input('reason')} appearance-none pr-9 cursor-pointer`} value={form.reason} onChange={e => f('reason', e.target.value)}>
+                  <option value="">Select a service</option>
+                  {services.map(r => <option key={r} value={r}>{r}</option>)}
+                </select>
+                <Chev />
+              </div>
+              <Err k="reason" />
             </div>
 
-            {/* Reason */}
-            <div>
-              <label className={labelCls}>Service{req}</label>
-              <select className={inputCls} value={form.reason} onChange={e => f('reason', e.target.value)}>
-                <option value="">Select a service...</option>
-                {services.map(r => <option key={r} value={r}>{r}</option>)}
-              </select>
+            <div className="sm:col-span-2 pt-1">
+              <button onClick={onSubmit} disabled={saving}
+                className="w-full h-12 inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-sm shadow-emerald-600/20 transition-all disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2">
+                {saving ? <><Loader2 size={17} className="animate-spin" /> Saving inquiry…</> : <><CheckCircle size={16} {...ICON} /> Save inquiry</>}
+              </button>
             </div>
-
-
-
-            {/* Submit */}
-            <button onClick={onSubmit} disabled={saving}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 mt-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
-              {saving ? <RefreshCw size={14} className="animate-spin" /> : <CheckCircle size={14} />}
-              {saving ? 'Saving...' : 'Save inquiry'}
-            </button>
           </div>
         </div>
       </div>
