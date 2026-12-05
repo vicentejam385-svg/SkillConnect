@@ -5,7 +5,7 @@ import {
   Plus, Search, Eye, X, CheckCircle2, AlertCircle, XCircle, Inbox, Trophy,
   ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown,
   Mail, Smartphone, MapPin, Copy, Check, Loader2, MessageSquareText,
-  Info, MoreHorizontal, ArrowUp, ArrowDown, ArrowUpDown, Send, RefreshCw, CheckCircle, Store, ThumbsUp, Ban, Hourglass, MessageSquare, CopyCheck, AlertTriangle,
+  Info, MoreHorizontal, ArrowUp, ArrowDown, ArrowUpDown, Send, RefreshCw, CheckCircle, Store, ThumbsUp, Ban, Hourglass, MessageSquare, AlertTriangle,
 } from 'lucide-react'
 import { apiGet, apiPost, apiPut } from '../../../utils/api'
 import { createPortal } from 'react-dom'
@@ -128,15 +128,6 @@ function AnswerBadge({ inquiry, quietWhenNone = false }) {
   }
   if (quietWhenNone || inquiry.status !== 'New' || inquiry.email_status !== 'sent') return null
   return <span className="inline-flex items-center gap-1 h-5 px-1.5 rounded text-[11px] font-medium ring-1 ring-inset bg-slate-50 text-slate-500 ring-slate-200 whitespace-nowrap"><Hourglass size={11} {...ICON} />No answer yet</span>
-}
-
-// Saved while the same person already had an open inquiry (same name, or the admin chose "Save anyway")
-function DuplicateBadge({ inquiry, codeOf }) {
-  if (!inquiry.duplicate_of) return null
-  const other = codeOf?.(inquiry.duplicate_of)
-  return <span title={other ? `Possible duplicate of ${other}` : 'Possible duplicate'}
-    className="inline-flex items-center gap-1 h-5 px-1.5 rounded text-[11px] font-medium ring-1 ring-inset bg-amber-50 text-amber-700 ring-amber-200 whitespace-nowrap">
-    <CopyCheck size={11} {...ICON} />Possible duplicate</span>
 }
 
 const SEND_LABEL = {
@@ -339,7 +330,6 @@ function InquiryDetails({ inquiry, onClose, codeOf }) {
     ['Project address', inquiry.address],
     ['Received',        `${fmtDate(created)} (${timeAgo(created)})`],
     ...(answer ? [['Customer answer', answer]] : []),
-    ...(inquiry.duplicate_of ? [['Possible duplicate of', codeOf?.(inquiry.duplicate_of) || `Inquiry #${inquiry.duplicate_of}`]] : []),
   ]
   return createPortal(
     <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
@@ -385,7 +375,7 @@ function DuplicateWarning({ dup, busy, onCancel, onConfirm }) {
           <span className="font-medium text-slate-900">{dup.name}</span> already has <span className="font-medium text-slate-900">{dup.code}</span> open
           {dup.reason ? <> for “{dup.reason}”</> : null} ({why}).
         </p>
-        <p className="mt-2 text-sm text-slate-500">Save this one anyway? It will be marked “Possible duplicate”.</p>
+        <p className="mt-2 text-sm text-slate-500">Save this one anyway?</p>
         <div className="mt-5 flex gap-2">
           <button onClick={onCancel} disabled={busy} className={`${btnSecondary} flex-1`}>Cancel</button>
           <button onClick={onConfirm} disabled={busy} className={`${btnPrimary} flex-1`}>
@@ -930,7 +920,6 @@ export default function InquiriesPage() {
                       <p className="text-sm font-medium text-slate-900 truncate">{inq.full_name}</p>
                       <p className="text-xs text-slate-600 truncate mt-0.5">{inq.reason || '—'}</p>
                       <p className="text-xs text-slate-400 mt-0.5 truncate">{inq.inquiry_code} · {timeAgo(parseDT(inq.created_at))}</p>
-                      {inq.duplicate_of ? <div className="mt-1"><DuplicateBadge inquiry={inq} codeOf={codeOf} /></div> : null}
                     </div>
                     <div className="flex items-center gap-1 flex-shrink-0">
                       <StatusBadge status={inq.status} />
@@ -967,7 +956,7 @@ export default function InquiriesPage() {
                               <span className="font-medium text-slate-900 group-hover:text-emerald-700 transition-colors whitespace-nowrap">{inq.full_name}</span>
                               {inq.status === 'New' && <span className="w-1.5 h-1.5 rounded-full bg-sky-500" title="Awaiting review" />}
                             </span>
-                            <span className="flex items-center gap-1.5 text-xs text-slate-500 tabular-nums">{inq.inquiry_code}<DuplicateBadge inquiry={inq} codeOf={codeOf} /></span>
+                            <span className="flex items-center gap-1.5 text-xs text-slate-500 tabular-nums">{inq.inquiry_code}</span>
                           </span>
                         </button>
                       </td>
