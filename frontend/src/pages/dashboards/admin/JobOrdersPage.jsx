@@ -4,7 +4,7 @@ import {
   Briefcase, Plus, Search, Pencil, CheckCircle2, AlertCircle, X, AlertTriangle, Filter,
   ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown, ArrowUp, ArrowDown,
   ArrowUpDown, Loader2, Clock, CalendarDays, HardHat, User, Mail, Smartphone, MapPin,
-  Link2, Info, Check, Lock, Hourglass, Send, UserX, Camera, Flag, ImageIcon, CalendarClock, FileText, Upload, Eye,
+  Link2, Info, Check, Lock, Hourglass, Send, UserX, Camera, Flag, ImageIcon, CalendarClock, FileText, Upload, Eye, MoreHorizontal,
 } from 'lucide-react'
 import api, { apiGet, apiPost, apiPut } from '../../../utils/api'
 import { DEMO_MODE } from '../../../utils/demo'
@@ -429,6 +429,7 @@ export default function JobOrdersPage() {
   const [hasDraft, setHasDraft] = useState(false)
 
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3500) }
+  const [reportFor, setReportFor] = useState(null)   // Complete job order to send the completion report for
   const f = (key, val) => setForm(p => ({ ...p, [key]: val }))
 
   // ── Availability helpers (unchanged)
@@ -893,10 +894,16 @@ export default function JobOrdersPage() {
                       <td className="px-3 py-3"><StatusBadge status={jo.status} /><FlagBadges jo={jo} /></td>
                       <td className="px-3 pr-4 py-3">
                         <div className="flex items-center justify-end">
+                          {jo.status === 'Complete' ? (
+                            /* Complete: "…" menu with Edit and the completion report */
+                            <CompleteActions jo={jo} onEdit={() => openEdit(jo)} onSendReport={() => setReportFor(jo)}
+                              onError={msg => showToast(msg, 'error')} />
+                          ) : (
                           <button onClick={() => openEdit(jo)} aria-label={`Edit ${jo.job_order_code}`} title="Edit"
                             className="inline-flex items-center justify-center gap-1.5 h-8 w-8 xl:w-auto xl:px-2.5 rounded-lg border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
                             <Pencil size={14} {...ICON} /> <span className="hidden xl:inline">Edit</span>
                           </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -909,6 +916,11 @@ export default function JobOrdersPage() {
           </>
         )}
       </section>
+
+      {reportFor && (
+        <ContractUploadModal kind="report" jo={reportFor} again={!!reportFor.report_path} onClose={() => setReportFor(null)}
+          onSent={(_, msg) => { setReportFor(null); showToast(msg); load(true) }} />
+      )}
 
       {showForm && (
         <JobOrderModal
@@ -1490,13 +1502,6 @@ function JobOrderModal({
             </>
           )}
 
-          {editTarget && savedId === 18 && (
-            <>
-              <ReportPanel jo={editTarget} showToast={showToast} />
-              <div className="h-px bg-slate-100" />
-            </>
-          )}
-
           {editTarget && [21, 22].includes(savedId) && (
             <>
               <CompletionPanel jo={editTarget} confirmJob={confirmJob} />
@@ -1838,55 +1843,74 @@ function ContractUploadModal({ jo, again, onClose, onSent, kind = 'contract' }) 
   )
 }
 
-// ── Completion report: the admin sends the PDF to the client when the job order is Complete ──
-function ReportPanel({ jo, showToast }) {
-  const [r, setR] = useState({ report_path: jo.report_path, report_name: jo.report_name, report_sent_at: jo.report_sent_at })
-  const [uploading, setUploading] = useState(false)
+// ── Complete job orders: "…" menu with Edit and the completion report ──
+function CompleteActions({ jo, onEdit, onSendReport, onError }) {
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState(null)
   const [making, setMaking] = useState(false)
-  const fmt = v => v ? new Date(String(v).replace(' ', 'T') + '+08:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''
-  const sent = !!r.report_path
+  const btnRef = useRef(null), menuRef = useRef(null)
+  const sent = !!jo.report_path
 
-  // The report the system makes (same as before); download it, check it, then send it
+  useEffect(() => {
+    if (!open) return
+    const r = btnRef.current?.getBoundingClientRect()
+    if (r) {
+      const W = 230, H = sent ? 176 : 136
+      const below = window.innerHeight - r.bottom > H + 12
+      setPos({ left: Math.max(8, Math.min(r.right - W, window.innerWidth - W - 8)), top: below ? r.bottom + 6 : r.top - H - 6, width: W })
+    }
+    const close = e => {
+      if (e.type === 'keydown' && e.key !== 'Escape') return
+      if (e.type === 'mousedown' && (menuRef.current?.contains(e.target) || btnRef.current?.contains(e.target))) return
+      setOpen(false)
+    }
+    const shut = () => setOpen(false)
+    document.addEventListener('mousedown', close); document.addEventListener('keydown', close)
+    window.addEventListener('scroll', shut, true); window.addEventListener('resize', shut)
+    return () => {
+      document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close)
+      window.removeEventListener('scroll', shut, true); window.removeEventListener('resize', shut)
+    }
+  }, [open, sent])
+
+  const pick = fn => () => { setOpen(false); fn() }
   const makePdf = async () => {
     setMaking(true)
     try { await downloadJobOrderPdf(jo) }
-    catch (e) { showToast?.(e?.response?.data?.error || e?.message || 'Could not make the PDF.', 'error') }
+    catch (e) { onError?.(e?.response?.data?.error || e?.message || 'Could not make the PDF.') }
     setMaking(false)
   }
+  const item = 'w-full flex items-center gap-2.5 px-3 py-2 text-sm rounded-md text-left whitespace-nowrap transition-colors'
 
   return (
-    <fieldset>
-      <legend className="text-sm font-semibold text-slate-900 mb-1">Completion report</legend>
-      <p className="text-xs text-slate-500 mb-3">
-        {sent ? `Sent to the client ${fmt(r.report_sent_at)} by email and SMS.`
-          : 'The job is complete. Download the system report (or use your own), then send the PDF to the client.'}
-      </p>
-      <div className={`rounded-lg border px-3.5 py-3 flex flex-col sm:flex-row sm:items-center gap-3 ${sent ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-slate-50'}`}>
-        <span className={`w-9 h-9 rounded-lg bg-white ring-1 flex items-center justify-center flex-shrink-0 ${sent ? 'ring-emerald-200 text-emerald-600' : 'ring-slate-200 text-slate-500'}`}>
-          {sent ? <CheckCircle2 size={17} {...ICON} /> : <FileText size={17} {...ICON} />}
-        </span>
-        <div className="flex-1 min-w-0 flex flex-wrap gap-2">
-          <button type="button" onClick={makePdf} disabled={making}
-            className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60">
-            {making ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} {...ICON} />}{making ? 'Preparing…' : 'Download system report'}
+    <>
+      <button ref={btnRef} onClick={() => setOpen(o => !o)} aria-label={`Actions for ${jo.job_order_code}`} aria-haspopup="menu" aria-expanded={open}
+        className={`relative inline-flex items-center justify-center h-8 w-8 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${open ? 'bg-slate-100 text-slate-900' : ''}`}>
+        {making ? <Loader2 size={15} className="animate-spin" /> : <MoreHorizontal size={16} {...ICON} />}
+        {!sent && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white" title="Completion report not sent yet" />}
+      </button>
+      {open && pos && createPortal(
+        <div ref={menuRef} role="menu" style={{ position: 'fixed', top: pos.top, left: pos.left, width: pos.width }}
+          className="sc-pop z-[1000] p-1 bg-white rounded-lg shadow-lg ring-1 ring-slate-900/10">
+          <button role="menuitem" onClick={pick(onEdit)} className={`${item} text-slate-700 hover:bg-slate-50`}>
+            <Pencil size={15} {...ICON} className="text-slate-400" /> Edit
+          </button>
+          <div className="my-1 h-px bg-slate-100" />
+          <button role="menuitem" onClick={pick(onSendReport)} className={`${item} text-emerald-700 hover:bg-emerald-50`}>
+            <Send size={15} {...ICON} /> {sent ? 'Send report again' : 'Send report to client'}
           </button>
           {sent && (
-            <a href={`${API_HOST}/${r.report_path}`} target="_blank" rel="noreferrer"
-              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium rounded-lg border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50">
-              <Eye size={14} {...ICON} />Sent report
+            <a role="menuitem" href={`${API_HOST}/${jo.report_path}`} target="_blank" rel="noreferrer" onClick={() => setOpen(false)}
+              className={`${item} text-slate-700 hover:bg-slate-50`}>
+              <Eye size={15} {...ICON} className="text-slate-400" /> View sent report
             </a>
           )}
-        </div>
-        <button type="button" onClick={() => setUploading(true)}
-          className={`inline-flex items-center justify-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg shadow-sm
-            ${sent ? 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}`}>
-          <Send size={15} {...ICON} />{sent ? 'Send again' : 'Send report to client'}
-        </button>
-      </div>
-      {uploading && (
-        <ContractUploadModal kind="report" jo={jo} again={sent} onClose={() => setUploading(false)}
-          onSent={(report, msg) => { setR(report); setUploading(false); showToast?.(msg) }} />
+          <button role="menuitem" onClick={pick(makePdf)} className={`${item} text-slate-700 hover:bg-slate-50`}>
+            <FileText size={15} {...ICON} className="text-slate-400" /> Download system report
+          </button>
+        </div>,
+        document.body
       )}
-    </fieldset>
+    </>
   )
 }
