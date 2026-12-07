@@ -1855,7 +1855,7 @@ function CompleteActions({ jo, onEdit, onSendReport, onError }) {
     if (!open) return
     const r = btnRef.current?.getBoundingClientRect()
     if (r) {
-      const W = 230, H = sent ? 176 : 136
+      const W = 230, H = 136
       const below = window.innerHeight - r.bottom > H + 12
       setPos({ left: Math.max(8, Math.min(r.right - W, window.innerWidth - W - 8)), top: below ? r.bottom + 6 : r.top - H - 6, width: W })
     }
@@ -1896,9 +1896,12 @@ function CompleteActions({ jo, onEdit, onSendReport, onError }) {
             <Pencil size={15} {...ICON} className="text-slate-400" /> Edit
           </button>
           <div className="my-1 h-px bg-slate-100" />
-          <button role="menuitem" onClick={pick(onSendReport)} className={`${item} text-emerald-700 hover:bg-emerald-50`}>
-            <Send size={15} {...ICON} /> {sent ? 'Send report again' : 'Send report to client'}
-          </button>
+          {/* Sent once: it is already in the client's email and account, so no "send again" */}
+          {!sent && (
+            <button role="menuitem" onClick={pick(onSendReport)} className={`${item} text-emerald-700 hover:bg-emerald-50`}>
+              <Send size={15} {...ICON} /> Send report to client
+            </button>
+          )}
           {sent && (
             <a role="menuitem" href={`${API_HOST}/${jo.report_path}`} target="_blank" rel="noreferrer" onClick={() => setOpen(false)}
               className={`${item} text-slate-700 hover:bg-slate-50`}>
