@@ -437,3 +437,38 @@ function jobContractNotify(PDO $pdo, int $jobOrderId): array
         . ' is ready. Sign it and upload it in My job orders. - Emerald Builders');
     return ['email' => $sent ? 'sent' : (empty($jo['email']) ? 'skipped' : 'failed'), 'sms' => $sms];
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4. Completion report (job order Complete)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Email (report attached) + SMS to the client: the job is complete, here is the report. */
+function jobReportNotify(PDO $pdo, int $jobOrderId): array
+{
+    $st = $pdo->prepare(
+        "SELECT jo.*, c.first_name, c.last_name, c.email, c.mobile, i.reason
+         FROM job_orders jo LEFT JOIN users c ON c.id = jo.client_user_id LEFT JOIN inquiries i ON i.id = jo.inquiry_id
+         WHERE jo.id = ?"
+    );
+    $st->execute([$jobOrderId]);
+    $jo = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$jo) return ['email' => 'skipped', 'sms' => 'skipped'];
+    $code = $jo['job_order_code'] ?: ('#' . $jobOrderId);
+    $name = trim((string)$jo['first_name']) ?: 'Client';
+    $sent = false;
+    if (!empty($jo['email'])) {
+        $html = inqMailHtml($name, 'Your job is complete', [
+            'Your job order <strong>' . htmlspecialchars($code) . '</strong> is complete. Thank you for choosing Emerald Builders &amp; Construction!',
+            'The <strong>completion report</strong> is attached to this email. You can also download it any time from <strong>My job orders</strong> in SkillConnect.',
+        ], inqMailRows([
+            'Job order' => $code,
+            'Service'   => $jo['reason'] ?: $jo['description'],
+            'Completed' => $jo['completed_at'] ? (new DateTime($jo['completed_at'], jobOrderTz()))->format('M j, Y') : null,
+        ]) . "<p style='text-align:center;margin:22px 0 4px'>" . inqMailButton('Open my job orders', JOB_OFFER_APP_URL . '/customer/job-orders') . "</p>");
+        $sent = inqSendMail($jo['email'], trim($jo['first_name'] . ' ' . $jo['last_name']), 'Completion report for job order ' . $code, $html,
+            ['path' => inqAbsPath((string)$jo['report_path']), 'name' => 'Completion report ' . $code . '.pdf']);
+    }
+    $sms = inqSms($jo['mobile'], 'SkillConnect: Hi ' . mb_substr($name, 0, 15) . ', job order ' . $code
+        . ' is complete. The completion report is in your email and account. - Emerald Builders');
+    return ['email' => $sent ? 'sent' : (empty($jo['email']) ? 'skipped' : 'failed'), 'sms' => $sms];
+}

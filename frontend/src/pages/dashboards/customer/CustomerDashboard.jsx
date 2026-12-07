@@ -52,7 +52,7 @@ const GUIDE_STEPS = [
       'Confirm a proposed site visit date, or suggest another date.',
       'After a site visit, tell us if the worker really came.',
       'When the worker finishes, confirm the work or report what still needs to be done.',
-      'Download the PDF report of a completed job order.',
+      'When the job is complete, we email and text you; download the completion report from here.',
     ] },
   { path: '/customer/inquiries', icon: MessageSquare, title: 'My inquiries',
     intro: 'Your requests for our services, from the first message to the decision.',

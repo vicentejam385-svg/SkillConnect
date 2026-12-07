@@ -6,7 +6,6 @@ import {
 } from 'lucide-react'
 import api, { apiGet, apiPost } from '../../../utils/api'
 import { DEMO_MODE } from '../../../utils/demo'
-import { downloadJobOrderPdf } from '../../../utils/jobOrderPdf'
 import {
   ICON, MIN_SKELETON_MS, Skel, Toast, useToast, Modal, ModalHeader, PageHeader, EmptyState, StatusBadge,
   inputCls, btnSecondary, btnSmPrimary, btnSmSecondary, fmtDate, fmtTime, ymd, isWeekend,
@@ -150,7 +149,7 @@ export default function CustomerJobOrdersPage() {
                           <CheckCircle2 size={16} {...ICON} />Completed on {fmtDate(jo.completed_at)}
                         </p>
                       )}
-                      <PdfButton jo={jo} visits={visits} onError={msg => done(msg, 'error')} />
+                      <ReportButton jo={jo} />
                     </div>
                   )}
                 </div>
@@ -177,20 +176,15 @@ function Meta({ icon: Icon, label, value }) {
 }
 
 // ── Details ────────────────────────────────────────────────────
-// ── Download PDF (completed job orders only) ───────────────────
-function PdfButton({ jo, visits, onError }) {
-  const [busy, setBusy] = useState(false)
-  const run = async () => {
-    setBusy(true)
-    try { await downloadJobOrderPdf(jo) }
-    catch (e) { onError?.(e?.response?.data?.error || e?.message || 'Could not make the PDF. Please try again.') }
-    setBusy(false)
+// ── Completion report: sent by the admin when the job order is complete ──
+function ReportButton({ jo }) {
+  if (!jo.report_path) {
+    return <span className="inline-flex items-center gap-1.5 text-xs text-slate-500"><Hourglass size={14} {...ICON} />We’ll send your completion report soon.</span>
   }
   return (
-    <button onClick={run} disabled={busy} className={btnSmSecondary}>
-      {busy ? <RefreshCw size={14} {...ICON} className="animate-spin" /> : <Download size={15} {...ICON} />}
-      {busy ? 'Preparing…' : 'Download PDF'}
-    </button>
+    <a href={`${HOST}/${jo.report_path}`} target="_blank" rel="noreferrer" className={btnSmSecondary}>
+      <Download size={15} {...ICON} />Completion report
+    </a>
   )
 }
 
@@ -226,7 +220,7 @@ function JobDetails({ jo, visits = [], onError, onClose }) {
         <ProgressPhotos jobId={jo.id} />
       </div>
       <div className="px-5 sm:px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex justify-end gap-2 flex-shrink-0">
-        {jo.status === 'Complete' && <PdfButton jo={jo} visits={visits} onError={onError} />}
+        {jo.status === 'Complete' && jo.report_path && <ReportButton jo={jo} />}
         <button onClick={onClose} className={btnSecondary}>Close</button>
       </div>
     </Modal>
