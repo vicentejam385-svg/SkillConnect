@@ -112,13 +112,7 @@ async function buildJobOrderPdf(jo) {
     ])
   }
 
-  // ── Worker ──
-  section('Assigned worker')
-  kv(W ? [
-    ...(W.code ? [['Worker number', W.code]] : []),
-    ['Name', W.name], ['Specialization', W.specialization], ['Email', W.email], ['Mobile', W.mobile],
-    ['How assigned', J.assigned_by === 'worker' ? 'Accepted the job offer' : J.assigned_by === 'admin' ? 'Assigned by the admin' : '-'],
-  ] : [['Worker', 'No worker assigned']])
+  // (The "Assigned worker" section was removed from the client's report)
 
   // ── Timeline ──
   section('Timeline')
