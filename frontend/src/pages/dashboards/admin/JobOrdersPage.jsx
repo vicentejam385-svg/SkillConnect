@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import api, { apiGet, apiPost, apiPut } from '../../../utils/api'
 import { DEMO_MODE } from '../../../utils/demo'
-import { downloadJobOrderPdf } from '../../../utils/jobOrderPdf'
+import { downloadJobOrderPdf, makeJobOrderPdfFile } from '../../../utils/jobOrderPdf'
 import { createPortal } from 'react-dom'
 import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
@@ -918,8 +918,8 @@ export default function JobOrdersPage() {
       </section>
 
       {reportFor && (
-        <ContractUploadModal kind="report" jo={reportFor} again={!!reportFor.report_path} onClose={() => setReportFor(null)}
-          onSent={(_, msg) => { setReportFor(null); showToast(msg); load(true) }} />
+        <SendReportConfirm jo={reportFor} onClose={() => setReportFor(null)}
+          onSent={msg => { setReportFor(null); showToast(msg); load(true) }} />
       )}
 
       {showForm && (
@@ -1912,5 +1912,58 @@ function CompleteActions({ jo, onEdit, onSendReport, onError }) {
         document.body
       )}
     </>
+  )
+}
+
+/* "Send report to client": the system makes the report PDF and sends it. No upload needed. */
+function SendReportConfirm({ jo, onClose, onSent }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const again = !!jo.report_path
+
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape' && !busy) onClose() }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [busy, onClose])
+
+  const send = async () => {
+    setBusy(true); setError(null)
+    try {
+      const file = await makeJobOrderPdfFile(jo)          // same PDF as "Download system report"
+      const fd = new FormData()
+      fd.append('job_order_id', jo.id)
+      fd.append('report', file)
+      const res = (await api.post('/api/job-orders/completion-report.php', fd, { headers: { 'Content-Type': 'multipart/form-data' } })).data
+      if (res?.success === false) throw new Error(res.error)
+      onSent(res?.message || 'Completion report sent.')
+    } catch (e) { setError(e?.response?.data?.error || e?.message || 'Could not send the report.') }
+    setBusy(false)
+  }
+
+  return createPortal(
+    <div className="fixed inset-0 z-[1001] flex items-center justify-center p-4">
+      <div className="sc-fade absolute inset-0 bg-slate-900/20 backdrop-blur-[1px]" onClick={() => !busy && onClose()} />
+      <div role="alertdialog" aria-modal="true" aria-labelledby="report-title"
+        className="sc-pop relative w-full max-w-sm bg-white rounded-2xl shadow-2xl ring-1 ring-slate-900/5 p-6">
+        <span className="w-11 h-11 rounded-full flex items-center justify-center bg-emerald-50 text-emerald-600"><FileText size={20} {...ICON} /></span>
+        <h3 id="report-title" className="mt-4 text-base font-semibold text-slate-900">{again ? 'Send the report again?' : 'Send the completion report?'}</h3>
+        <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
+          SkillConnect makes the report of <span className="font-medium text-slate-900">{jo.job_order_code}</span> (details, visits and photos)
+          and emails it to <span className="font-medium text-slate-900">{jo.client_name || 'the client'}</span> with an SMS.
+          {again && ' It replaces the report sent earlier.'}
+        </p>
+        {error && <p className="mt-3 flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={13} {...ICON} />{error}</p>}
+        <div className="mt-5 flex gap-2">
+          <button type="button" onClick={onClose} disabled={busy}
+            className="flex-1 inline-flex items-center justify-center h-9 px-4 text-sm font-medium bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg shadow-sm disabled:opacity-60">Cancel</button>
+          <button type="button" onClick={send} disabled={busy}
+            className="flex-1 inline-flex items-center justify-center gap-2 h-9 px-4 text-sm font-medium bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-sm disabled:opacity-60">
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} {...ICON} />}{busy ? 'Sending…' : 'Send'}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
   )
 }

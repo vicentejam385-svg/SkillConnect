@@ -19,7 +19,8 @@ const v = x => (x === null || x === undefined || String(x).trim() === '' ? '-' :
 const TYPE = { ocular: 'Ocular inspection', progress: 'Progress inspection', other: 'Site visit' }
 const WHO  = { customer: 'Customer', admin: 'Admin', worker: 'Worker' }
 
-export async function downloadJobOrderPdf(jo) {
+/** Build the report PDF. Returns { doc, fileName }. */
+async function buildJobOrderPdf(jo) {
   const [{ jsPDF }, at] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const autoTable = at.autoTable || (typeof at.default === 'function' ? at.default : at.default?.default)
 
@@ -207,5 +208,17 @@ export async function downloadJobOrderPdf(jo) {
     text(`Page ${i} of ${pages}`, PW - M, PH - 24, { size: 8.5, color: MUTED, align: 'right' })
   }
 
-  doc.save(`${J.code || 'job-order'}-report.pdf`)
+  return { doc, fileName: `${J.code || 'job-order'}-report.pdf` }
+}
+
+/** "Download PDF": saves the report on this computer. */
+export async function downloadJobOrderPdf(jo) {
+  const { doc, fileName } = await buildJobOrderPdf(jo)
+  doc.save(fileName)
+}
+
+/** The same report as a file, ready to upload (used by "Send report to client"). */
+export async function makeJobOrderPdfFile(jo) {
+  const { doc, fileName } = await buildJobOrderPdf(jo)
+  return new File([doc.output('blob')], fileName, { type: 'application/pdf' })
 }
