@@ -1669,28 +1669,9 @@ function ContractPanel({ jo, showToast }) {
     contract_path: jo.contract_path, contract_name: jo.contract_name, contract_sent_at: jo.contract_sent_at,
     signed_contract_path: jo.signed_contract_path, signed_contract_name: jo.signed_contract_name, signed_at: jo.signed_at,
   })
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
+  const [uploading, setUploading] = useState(false)   // the upload window is open
   const closed = ['Complete', 'Cancelled'].includes(jo.status)
   const fmt = v => v ? new Date(String(v).replace(' ', 'T') + '+08:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''
-
-  const upload = async f => {
-    setError(null)
-    if (!f) return
-    if (f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) return setError('Choose a PDF file.')
-    if (f.size > 10 * 1024 * 1024) return setError('The file is too big. The limit is 10 MB.')
-    setBusy(true)
-    try {
-      const fd = new FormData()
-      fd.append('job_order_id', jo.id)
-      fd.append('contract', f)
-      const res = (await api.post('/api/job-orders/contract.php', fd, { headers: { 'Content-Type': 'multipart/form-data' } })).data
-      if (res?.success === false) throw new Error(res.error)
-      setC({ ...res.contract, signed_contract_path: null, signed_contract_name: null, signed_at: null })
-      showToast?.(res?.message || 'Contract sent.')
-    } catch (e) { setError(e?.response?.data?.error || e?.message || 'Could not send the contract.') }
-    setBusy(false)
-  }
 
   const state = c.signed_at ? 'signed' : c.contract_path ? 'sent' : 'none'
   return (
@@ -1721,16 +1702,116 @@ function ContractPanel({ jo, showToast }) {
           {!c.contract_path && <span className="text-sm text-slate-500 self-center">No contract yet</span>}
         </div>
         {!closed && (
-          <label className={`inline-flex items-center justify-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg shadow-sm cursor-pointer
-            ${state === 'none' ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'} ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
-            <input type="file" accept="application/pdf,.pdf" className="sr-only" disabled={busy} onChange={e => { upload(e.target.files?.[0]); e.target.value = '' }} />
-            {busy ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} {...ICON} />}
-            {busy ? 'Sending…' : state === 'none' ? 'Upload & send contract' : 'Send a new contract'}
-          </label>
+          <button type="button" onClick={() => setUploading(true)}
+            className={`inline-flex items-center justify-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg shadow-sm
+              ${state === 'none' ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
+            <Upload size={15} {...ICON} />{state === 'none' ? 'Upload contract' : 'Send a new contract'}
+          </button>
         )}
       </div>
       {state !== 'none' && !closed && <p className="text-[11px] text-slate-400 mt-1.5">Sending a new contract asks the client to sign again.</p>}
-      {error && <p className="mt-2 flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={13} {...ICON} />{error}</p>}
+
+      {uploading && (
+        <ContractUploadModal jo={jo} again={state !== 'none'} onClose={() => setUploading(false)}
+          onSent={(contract, msg) => {
+            setC({ ...contract, signed_contract_path: null, signed_contract_name: null, signed_at: null })
+            setUploading(false); showToast?.(msg)
+          }} />
+      )}
     </fieldset>
+  )
+}
+
+/* Upload window: drop the PDF here (or click to choose), check it, then send */
+function ContractUploadModal({ jo, again, onClose, onSent }) {
+  const [file, setFile] = useState(null)
+  const [drag, setDrag] = useState(false)
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const inputRef = useRef(null)
+
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape' && !busy) { e.stopPropagation(); onClose() } }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [busy, onClose])
+
+  const pick = f => {
+    setError(null)
+    if (!f) return
+    if (f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) return setError('Choose a PDF file.')
+    if (f.size > 10 * 1024 * 1024) return setError('The file is too big. The limit is 10 MB.')
+    setFile(f)
+  }
+  const send = async () => {
+    if (!file) return setError('Choose the contract PDF.')
+    setBusy(true); setError(null)
+    try {
+      const fd = new FormData()
+      fd.append('job_order_id', jo.id)
+      fd.append('contract', file)
+      const res = (await api.post('/api/job-orders/contract.php', fd, { headers: { 'Content-Type': 'multipart/form-data' } })).data
+      if (res?.success === false) throw new Error(res.error)
+      onSent(res.contract, res?.message || 'Contract sent.')
+    } catch (e) { setError(e?.response?.data?.error || e?.message || 'Could not send the contract.') }
+    setBusy(false)
+  }
+
+  return createPortal(
+    <div className="fixed inset-0 z-[1001] flex items-center justify-center p-4">
+      <div className="sc-fade absolute inset-0 bg-slate-900/20 backdrop-blur-[1px]" onClick={() => !busy && onClose()} />
+      <div role="dialog" aria-modal="true" aria-labelledby="contract-title"
+        className="sc-pop relative w-full max-w-md bg-white rounded-2xl shadow-2xl ring-1 ring-slate-900/5 overflow-hidden">
+        <div className="flex items-start justify-between gap-3 px-6 pt-6 pb-4 border-b border-slate-100">
+          <div className="flex items-start gap-3.5">
+            <span className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0"><FileText size={18} {...ICON} /></span>
+            <div>
+              <h3 id="contract-title" className="text-lg font-semibold text-slate-900">{again ? 'Send a new contract' : 'Send contract'}</h3>
+              <p className="text-sm text-slate-500 mt-0.5">{jo.job_order_code}{jo.client_name ? ` · ${jo.client_name}` : ''}</p>
+            </div>
+          </div>
+          <button type="button" onClick={() => !busy && onClose()} aria-label="Close"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"><X size={18} {...ICON} /></button>
+        </div>
+        <div className="px-6 py-5 space-y-4">
+          <div role="button" tabIndex={0}
+            onClick={() => inputRef.current?.click()}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inputRef.current?.click() } }}
+            onDragOver={e => { e.preventDefault(); setDrag(true) }}
+            onDragLeave={() => setDrag(false)}
+            onDrop={e => { e.preventDefault(); setDrag(false); pick(e.dataTransfer.files?.[0]) }}
+            className={`flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-8 text-center cursor-pointer transition-colors
+              ${drag ? 'border-emerald-500 bg-emerald-50' : file ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-slate-50 hover:border-emerald-400'}`}>
+            <input ref={inputRef} type="file" accept="application/pdf,.pdf" className="sr-only" onChange={e => { pick(e.target.files?.[0]); e.target.value = '' }} />
+            {file ? (
+              <>
+                <span className="inline-flex items-center gap-2 text-sm font-medium text-slate-800"><FileText size={16} {...ICON} className="text-emerald-600" />{file.name}</span>
+                <span className="text-xs text-slate-400">{(file.size / 1024 / 1024).toFixed(2)} MB · click to choose another</span>
+              </>
+            ) : (
+              <>
+                <Upload size={22} {...ICON} className="text-slate-400" />
+                <span className="text-sm text-slate-700">Drop the contract PDF here or <span className="font-semibold text-emerald-700">browse</span></span>
+                <span className="text-xs text-slate-400">PDF only, up to 10 MB</span>
+              </>
+            )}
+          </div>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            The client gets an email with the contract attached and an SMS. They download it, sign it, and upload the signed copy in their account.
+            {again && ' The earlier signed copy will be replaced.'}
+          </p>
+          {error && <p className="flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={13} {...ICON} />{error}</p>}
+        </div>
+        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex justify-end gap-2">
+          <button type="button" onClick={onClose} disabled={busy}
+            className="inline-flex items-center justify-center h-9 px-4 text-sm font-medium bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg shadow-sm disabled:opacity-60">Cancel</button>
+          <button type="button" onClick={send} disabled={busy || !file}
+            className="inline-flex items-center justify-center gap-2 h-9 px-4 text-sm font-medium bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-sm disabled:opacity-60">
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} {...ICON} />}{busy ? 'Sending…' : 'Send to client'}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
   )
 }

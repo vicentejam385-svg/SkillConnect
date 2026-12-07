@@ -486,8 +486,7 @@ function ProgressPhotos({ jobId }) {
 }
 // ── Contract: download, sign, upload the signed copy ───────────
 function ContractCard({ jo, onDone }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
+  const [uploading, setUploading] = useState(false)
   const open = !['Complete', 'Cancelled'].includes(jo.status)
   const canReplace = ['Pending', 'Under Review'].includes(jo.status)
 
@@ -501,32 +500,7 @@ function ContractCard({ jo, onDone }) {
     )
   }
 
-  const upload = async f => {
-    setError(null)
-    if (!f) return
-    if (!['application/pdf', 'image/jpeg', 'image/png'].includes(f.type)) return setError('Upload a PDF, JPG or PNG file.')
-    if (f.size > 10 * 1024 * 1024) return setError('The file is too big. The limit is 10 MB.')
-    setBusy(true)
-    try {
-      const fd = new FormData()
-      fd.append('job_order_id', jo.id)
-      fd.append('signed', f)
-      const res = (await api.post('/api/job-orders/signed-contract.php', fd, { headers: { 'Content-Type': 'multipart/form-data' } })).data
-      if (res?.success === false) throw new Error(res.error)
-      onDone(res?.message || 'Signed contract uploaded.', 'success')
-    } catch (e) { setError(e?.response?.data?.error || e?.message || 'Could not upload the file.') }
-    setBusy(false)
-  }
-
   const signed = !!jo.signed_at
-  const UploadBtn = ({ label, primary }) => (
-    <label className={`${primary ? btnSmPrimary : btnSmSecondary} cursor-pointer ${busy ? 'pointer-events-none opacity-60' : ''}`}>
-      <input type="file" accept="application/pdf,image/jpeg,image/png" className="sr-only" disabled={busy}
-        onChange={e => { upload(e.target.files?.[0]); e.target.value = '' }} />
-      {busy ? <RefreshCw size={14} {...ICON} className="animate-spin" /> : <Upload size={15} {...ICON} />}{busy ? 'Uploading…' : label}
-    </label>
-  )
-
   return (
     <div className={`mt-4 rounded-xl p-3.5 sm:p-4 ring-1 ${signed ? 'bg-slate-50 ring-slate-200' : 'bg-emerald-50/70 ring-emerald-200'}`}>
       <div className="flex items-start gap-3">
@@ -548,12 +522,78 @@ function ContractCard({ jo, onDone }) {
             {signed && jo.signed_contract_path && (
               <a href={`${HOST}/${jo.signed_contract_path}`} target="_blank" rel="noreferrer" className={btnSmSecondary}><Eye size={15} {...ICON} />View my signed copy</a>
             )}
-            {open && !signed && <UploadBtn label="Upload signed contract" primary />}
-            {open && signed && canReplace && <UploadBtn label="Replace signed copy" />}
+            {open && !signed && <button onClick={() => setUploading(true)} className={btnSmPrimary}><Upload size={15} {...ICON} />Upload signed contract</button>}
+            {open && signed && canReplace && <button onClick={() => setUploading(true)} className={btnSmSecondary}><Upload size={15} {...ICON} />Replace signed copy</button>}
           </div>
-          {error && <p className="cx-shake mt-2 flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={13} {...ICON} />{error}</p>}
         </div>
       </div>
+      {uploading && <SignedUploadModal jo={jo} onClose={() => setUploading(false)} onDone={(msg, type) => { setUploading(false); onDone(msg, type) }} />}
     </div>
+  )
+}
+
+/* Upload window: drop the signed contract here (or click to choose), check it, then send */
+function SignedUploadModal({ jo, onClose, onDone }) {
+  const [file, setFile] = useState(null)
+  const [drag, setDrag] = useState(false)
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const inputId = `signed-${jo.id}`
+
+  const pick = f => {
+    setError(null)
+    if (!f) return
+    if (!['application/pdf', 'image/jpeg', 'image/png'].includes(f.type)) return setError('Upload a PDF, JPG or PNG file.')
+    if (f.size > 10 * 1024 * 1024) return setError('The file is too big. The limit is 10 MB.')
+    setFile(f)
+  }
+  const send = async () => {
+    if (!file) return setError('Choose the signed contract.')
+    setBusy(true); setError(null)
+    try {
+      const fd = new FormData()
+      fd.append('job_order_id', jo.id)
+      fd.append('signed', file)
+      const res = (await api.post('/api/job-orders/signed-contract.php', fd, { headers: { 'Content-Type': 'multipart/form-data' } })).data
+      if (res?.success === false) throw new Error(res.error)
+      onDone(res?.message || 'Signed contract uploaded.', 'success')
+    } catch (e) { setError(e?.response?.data?.error || e?.message || 'Could not upload the file.') }
+    setBusy(false)
+  }
+
+  return (
+    <Modal onClose={() => !busy && onClose()} maxW="max-w-md">
+      <ModalHeader icon={Upload} title="Upload signed contract" sub={jo.job_order_code} onClose={() => !busy && onClose()} />
+      <div className="px-5 sm:px-6 py-5 space-y-4">
+        <label htmlFor={inputId}
+          onDragOver={e => { e.preventDefault(); setDrag(true) }}
+          onDragLeave={() => setDrag(false)}
+          onDrop={e => { e.preventDefault(); setDrag(false); pick(e.dataTransfer.files?.[0]) }}
+          className={`flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-8 text-center cursor-pointer transition-colors
+            ${drag ? 'border-emerald-500 bg-emerald-50' : file ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-slate-50 hover:border-emerald-400'}`}>
+          <input id={inputId} type="file" accept="application/pdf,image/jpeg,image/png" className="sr-only" onChange={e => { pick(e.target.files?.[0]); e.target.value = '' }} />
+          {file ? (
+            <>
+              <span className="inline-flex items-center gap-2 text-sm font-medium text-slate-800"><FileText size={16} {...ICON} className="text-emerald-600" />{file.name}</span>
+              <span className="text-xs text-slate-400">{(file.size / 1024 / 1024).toFixed(2)} MB · tap to choose another</span>
+            </>
+          ) : (
+            <>
+              <Upload size={22} {...ICON} className="text-slate-400" />
+              <span className="text-sm text-slate-700">Drop the signed contract here or <span className="font-semibold text-emerald-700">browse</span></span>
+              <span className="text-xs text-slate-400">PDF, JPG or PNG, up to 10 MB</span>
+            </>
+          )}
+        </label>
+        <p className="text-xs text-slate-500">Make sure every page is clear and your signature is visible.</p>
+        {error && <p className="cx-shake flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={13} {...ICON} />{error}</p>}
+      </div>
+      <div className="px-5 sm:px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex justify-end gap-2">
+        <button onClick={onClose} disabled={busy} className={btnSecondary}>Cancel</button>
+        <button onClick={send} disabled={busy || !file} className={btnSmPrimary}>
+          {busy ? <RefreshCw size={14} {...ICON} className="animate-spin" /> : <Upload size={15} {...ICON} />}{busy ? 'Uploading…' : 'Upload'}
+        </button>
+      </div>
+    </Modal>
   )
 }
