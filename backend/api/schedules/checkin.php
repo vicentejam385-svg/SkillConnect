@@ -50,8 +50,11 @@ try {
     $saved = jobOrderSaveUploadedPhoto((int)($v['job_order_id'] ?: 0), substr($now, 0, 10), 'visit' . $id);
     if (!$saved['ok']) ciFail($saved['error'], $saved['code']);
 
+    // Ocular visit of an inquiry: the photo + note are the proof, so the visit is done right away
+    // (the client has no account yet to confirm it). Job order visits wait for the client to confirm.
+    $jobVisit = !empty($v['job_order_id']);
     $pdo->prepare("UPDATE schedules SET checkin_at = ?, checkin_photo = ?, checkin_note = ?, status_id = ? WHERE id = ? AND checkin_at IS NULL")
-        ->execute([$now, $saved['path'], $note, SV_IN_PROGRESS, $id]);
+        ->execute([$now, $saved['path'], $note, $jobVisit ? SV_IN_PROGRESS : SV_COMPLETE, $id]);
 
     $code = $v['schedule_code'] ?? ('#' . $id);
     $for  = !empty($v['job_order_code']) ? ' for job order ' . $v['job_order_code']
@@ -59,7 +62,7 @@ try {
     auditLog(array_merge(auditActor($auth), [
         'action'       => 'UPDATE',
         'module'       => 'Schedules',
-        'description'  => 'Checked in at site visit ' . $code . $for,
+        'description'  => 'Checked in at site visit ' . $code . $for . ($jobVisit ? '' : ' (visit marked as done)'),
         'target_type'  => 'schedule',
         'target_id'    => $id,
         'target_label' => $code,
@@ -67,7 +70,6 @@ try {
     ]));
 
     // Job order visit: ask the client to confirm that the worker came
-    $jobVisit = !empty($v['job_order_id']);
     if ($jobVisit && (!empty($v['client_user_id']) || !empty($v['job_client_id']))) {
         svMailCustomer($pdo, $id, 'Did our worker visit your place?', [
             ($v['worker_name'] ?? 'Our worker') . ' checked in for your site visit today.',
@@ -77,7 +79,7 @@ try {
 
     echo json_encode(['success' => true, 'message' => $jobVisit
         ? 'Checked in. The customer will be asked to confirm your visit.'
-        : 'Checked in. The admin will prepare the quotation from your note.']);
+        : 'Checked in. The visit is done, and the admin will prepare the quotation from your note.']);
 } catch (PDOException $e) {
     error_log('[checkin] ' . $e->getMessage());
     http_response_code(500);

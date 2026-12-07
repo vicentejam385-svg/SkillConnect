@@ -163,11 +163,12 @@ function VisitProof({ visit }) {
         ) : (
           <p className="flex items-start gap-1.5 text-slate-500"><Clock size={15} {...ICON} className="mt-0.5 flex-shrink-0" />Not checked in yet. The worker can check in with a photo from 1 hour before the visit until {fmtTime(visit._end)}.</p>
         )}
-        <div className="pt-3 border-t border-slate-100">
+        {/* Ocular visit of an inquiry: the client has no account yet, so there is nothing to confirm */}
+        {visit.job_order_id && <div className="pt-3 border-t border-slate-100">
           {answer === 'yes' ? <p className="flex items-center gap-1.5 text-emerald-700"><ThumbsUp size={15} {...ICON} />Customer confirmed the worker came</p>
             : answer === 'no' ? <p className="flex items-center gap-1.5 text-red-700 font-medium"><ThumbsDown size={15} {...ICON} />Customer says the worker did not come</p>
             : <p className="flex items-center gap-1.5 text-slate-500"><Hourglass size={15} {...ICON} />Customer hasn’t confirmed yet</p>}
-        </div>
+        </div>}
       </div>
     </div>
   )
