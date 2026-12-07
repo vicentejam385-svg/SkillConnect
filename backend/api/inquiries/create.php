@@ -15,6 +15,7 @@ require_once __DIR__ . '/../../middleware/jwt.php';
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../middleware/audit.php';
 require_once __DIR__ . '/../../helpers/inquiry-confirm.php';
+require_once __DIR__ . '/../../helpers/inquiry-flow.php';   // walk-ins: ocular visit right away
 
 handleCors();
 header('Content-Type: application/json');
@@ -288,8 +289,13 @@ try {
 
     // Sent by the customer: "we received your inquiry" SMS + email with the Proceed / Cancel buttons
     $notify = null;
+    $ocular = null;
     if ($customerSent) {
         $notify = inquiryNotifyReceived($pdo, $inqId);
+    } elseif ($source === 'walk_in') {
+        // Walk-in: the client is at the office, so there is no first email. The ocular visit is booked now
+        // and the client gets the date by email + SMS.
+        $ocular = inquiryStartOcular($pdo, $inqId, false, $adminTok ? auditActor($adminTok) : null);
     }
     unset($inquiry['respond_token_hash']);
 
@@ -298,7 +304,10 @@ try {
         'success' => true,
         'message' => $notify && $notify['email'] === 'sent'
             ? 'Inquiry submitted. We sent a confirmation to your email and mobile number.'
-            : 'Inquiry submitted successfully.',
+            : ($ocular && $ocular['ok']
+                ? 'Walk-in inquiry saved. Ocular visit booked on ' . svFmtDay($ocular['date']) . '. Assign a worker in Site visits.'
+                : 'Inquiry submitted successfully.'),
+        'ocular'  => $ocular,
         'inquiry' => $inquiry,
         'notify'  => $notify,
     ]);

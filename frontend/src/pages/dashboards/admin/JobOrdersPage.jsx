@@ -4,9 +4,9 @@ import {
   Briefcase, Plus, Search, Pencil, CheckCircle2, AlertCircle, X, AlertTriangle, Filter,
   ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown, ArrowUp, ArrowDown,
   ArrowUpDown, Loader2, Clock, CalendarDays, HardHat, User, Mail, Smartphone, MapPin,
-  Link2, Info, Check, Lock, Hourglass, Send, UserX, Camera, Flag, ImageIcon, CalendarClock,
+  Link2, Info, Check, Lock, Hourglass, Send, UserX, Camera, Flag, ImageIcon, CalendarClock, FileText, Upload, Eye,
 } from 'lucide-react'
-import { apiGet, apiPost, apiPut } from '../../../utils/api'
+import api, { apiGet, apiPost, apiPut } from '../../../utils/api'
 import { DEMO_MODE } from '../../../utils/demo'
 import { createPortal } from 'react-dom'
 import { useAutoRefresh } from '../../../utils/useAutoRefresh'
@@ -1482,6 +1482,13 @@ function JobOrderModal({
 
           <div className="h-px bg-slate-100" />
 
+          {editTarget && (
+            <>
+              <ContractPanel jo={editTarget} showToast={showToast} />
+              <div className="h-px bg-slate-100" />
+            </>
+          )}
+
           {editTarget && [21, 22].includes(savedId) && (
             <>
               <CompletionPanel jo={editTarget} confirmJob={confirmJob} />
@@ -1654,5 +1661,76 @@ function CompletionPanel({ jo, confirmJob }) {
         )}
       </div>
     </section>
+  )
+}
+// ── Contract: the admin uploads it, the client signs and uploads it back ──
+function ContractPanel({ jo, showToast }) {
+  const [c, setC] = useState({
+    contract_path: jo.contract_path, contract_name: jo.contract_name, contract_sent_at: jo.contract_sent_at,
+    signed_contract_path: jo.signed_contract_path, signed_contract_name: jo.signed_contract_name, signed_at: jo.signed_at,
+  })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const closed = ['Complete', 'Cancelled'].includes(jo.status)
+  const fmt = v => v ? new Date(String(v).replace(' ', 'T') + '+08:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''
+
+  const upload = async f => {
+    setError(null)
+    if (!f) return
+    if (f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) return setError('Choose a PDF file.')
+    if (f.size > 10 * 1024 * 1024) return setError('The file is too big. The limit is 10 MB.')
+    setBusy(true)
+    try {
+      const fd = new FormData()
+      fd.append('job_order_id', jo.id)
+      fd.append('contract', f)
+      const res = (await api.post('/api/job-orders/contract.php', fd, { headers: { 'Content-Type': 'multipart/form-data' } })).data
+      if (res?.success === false) throw new Error(res.error)
+      setC({ ...res.contract, signed_contract_path: null, signed_contract_name: null, signed_at: null })
+      showToast?.(res?.message || 'Contract sent.')
+    } catch (e) { setError(e?.response?.data?.error || e?.message || 'Could not send the contract.') }
+    setBusy(false)
+  }
+
+  const state = c.signed_at ? 'signed' : c.contract_path ? 'sent' : 'none'
+  return (
+    <fieldset>
+      <legend className="text-sm font-semibold text-slate-900 mb-1">Contract</legend>
+      <p className="text-xs text-slate-500 mb-3">
+        {state === 'none' ? 'Upload the contract (PDF). The client gets it by email and in their account, signs it, and uploads it back. A Pending job order moves on after that.'
+          : state === 'sent' ? `Sent ${fmt(c.contract_sent_at)}. Waiting for the client to upload the signed copy.`
+          : `Signed copy received ${fmt(c.signed_at)}.`}
+      </p>
+      <div className={`rounded-lg border px-3.5 py-3 flex flex-col sm:flex-row sm:items-center gap-3 ${state === 'signed' ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-slate-50'}`}>
+        <span className={`w-9 h-9 rounded-lg bg-white ring-1 flex items-center justify-center flex-shrink-0 ${state === 'signed' ? 'ring-emerald-200 text-emerald-600' : 'ring-slate-200 text-slate-500'}`}>
+          {state === 'signed' ? <CheckCircle2 size={17} {...ICON} /> : state === 'sent' ? <Hourglass size={17} {...ICON} /> : <FileText size={17} {...ICON} />}
+        </span>
+        <div className="flex-1 min-w-0 flex flex-wrap gap-2">
+          {c.contract_path && (
+            <a href={`${API_HOST}/${c.contract_path}`} target="_blank" rel="noreferrer"
+              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50">
+              <Eye size={14} {...ICON} />Contract
+            </a>
+          )}
+          {c.signed_contract_path && (
+            <a href={`${API_HOST}/${c.signed_contract_path}`} target="_blank" rel="noreferrer"
+              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium rounded-lg border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50">
+              <Eye size={14} {...ICON} />Signed copy
+            </a>
+          )}
+          {!c.contract_path && <span className="text-sm text-slate-500 self-center">No contract yet</span>}
+        </div>
+        {!closed && (
+          <label className={`inline-flex items-center justify-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg shadow-sm cursor-pointer
+            ${state === 'none' ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'} ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
+            <input type="file" accept="application/pdf,.pdf" className="sr-only" disabled={busy} onChange={e => { upload(e.target.files?.[0]); e.target.value = '' }} />
+            {busy ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} {...ICON} />}
+            {busy ? 'Sending…' : state === 'none' ? 'Upload & send contract' : 'Send a new contract'}
+          </label>
+        )}
+      </div>
+      {state !== 'none' && !closed && <p className="text-[11px] text-slate-400 mt-1.5">Sending a new contract asks the client to sign again.</p>}
+      {error && <p className="mt-2 flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={13} {...ICON} />{error}</p>}
+    </fieldset>
   )
 }

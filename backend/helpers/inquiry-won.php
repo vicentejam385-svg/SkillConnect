@@ -1,6 +1,7 @@
 <?php
 // backend/helpers/inquiry-won.php
-// Marks an online inquiry as Won when the client clicks "Yes, proceed" in the email.
+// Marks an inquiry as Won when the client clicks "Yes, proceed" on the QUOTATION email
+// (the first email only books the ocular visit, see helpers/inquiry-flow.php).
 // Does the same steps as "Mark as won" on the admin Inquiries page:
 //   1. find the client's account (same email; mobile only when there is no email) or create one
 //   2. link the inquiry to that account
@@ -36,7 +37,7 @@ function inquiryCredentialsEmailHtml(string $name, string $email, string $passwo
     </div>
     <div style='padding:36px 40px'>
       <p style='color:#374151;font-size:15px;line-height:1.6;margin:0 0 16px'>Hi <strong>{$e($name)}</strong>,</p>
-      <p style='color:#374151;font-size:15px;line-height:1.6;margin:0 0 16px'>Thank you for confirming your inquiry. Your SkillConnect account is ready, so you can follow your project online. Sign in with:</p>
+      <p style='color:#374151;font-size:15px;line-height:1.6;margin:0 0 16px'>Thank you for accepting our quotation. Your SkillConnect account is ready, so you can follow your project online. Sign in with:</p>
       <div style='background:#f0fdf4;border:2px solid #6ee7b7;border-radius:10px;padding:16px 20px;margin:24px 0'>
         <p style='margin:0 0 8px;font-size:13px;color:#6b7280;font-weight:600'>Email: <span style='color:#065f46;font-family:monospace;font-size:14px'>{$e($email)}</span></p>
         <p style='margin:0;font-size:13px;color:#6b7280;font-weight:600'>Password: <span style='color:#065f46;font-family:monospace;font-size:14px'>{$e($password)}</span></p>
@@ -114,9 +115,19 @@ function inquiryAutoWon(PDO $pdo, int $inquiryId): array
             $joId = (int)$pdo->lastInsertId();
         }
 
-        // 4. Won
-        $pdo->prepare("UPDATE inquiries SET customer_answer = 'proceed', customer_answer_at = ?, status_id = ? WHERE id = ?")
-            ->execute([jobOrderNow(), INQ_STATUS_WON, $inquiryId]);
+        // The ocular visit of the inquiry is kept on the job order
+        $ov = $pdo->prepare("SELECT id FROM schedules WHERE inquiry_id = ? AND visit_type = 'ocular' ORDER BY id DESC LIMIT 1");
+        $ov->execute([$inquiryId]);
+        if ($ovId = (int)$ov->fetchColumn()) {
+            $pdo->prepare("UPDATE job_orders SET schedule_id = COALESCE(schedule_id, ?) WHERE id = ?")->execute([$ovId, $joId]);
+            $pdo->prepare("UPDATE schedules SET client_user_id = COALESCE(client_user_id, ?) WHERE id = ?")->execute([$userId, $ovId]);
+        }
+
+        // 4. Won (the quotation was accepted)
+        $now = jobOrderNow();
+        $pdo->prepare("UPDATE inquiries SET customer_answer = COALESCE(customer_answer, 'proceed'), customer_answer_at = COALESCE(customer_answer_at, ?),
+                              quote_answer = 'proceed', quote_answer_at = ?, stage = NULL, status_id = ? WHERE id = ?")
+            ->execute([$now, $now, INQ_STATUS_WON, $inquiryId]);
         $pdo->commit();
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
@@ -145,7 +156,7 @@ function inquiryAutoWon(PDO $pdo, int $inquiryId): array
         ]);
         auditLog($actor + [
             'action' => 'STATUS_CHANGE', 'module' => 'Inquiries',
-            'description' => 'Client proceeded with inquiry ' . $code . ' (marked as Won automatically)',
+            'description' => 'Client accepted the quotation of inquiry ' . $code . ' (marked as Won automatically)',
             'target_type' => 'inquiry', 'target_id' => $inquiryId, 'target_label' => $code . ' — ' . $who,
             'old_values' => ['customer_answer' => $inq['customer_answer'], 'status_id' => (int)$inq['status_id']],
             'new_values' => ['customer_answer' => 'proceed', 'status_id' => INQ_STATUS_WON], 'status' => 'success',

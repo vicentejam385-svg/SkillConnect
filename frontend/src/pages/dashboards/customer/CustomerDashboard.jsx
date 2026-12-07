@@ -47,6 +47,7 @@ const GUIDE_STEPS = [
     intro: 'Every project you have with Emerald Builders is listed here.',
     points: [
       'Open a job order to see its service, schedule, assigned worker, and status.',
+      'Download your contract, sign it, and upload the signed copy so we can schedule the work.',
       'Follow the progress photos the worker uploads while the work is ongoing.',
       'Confirm a proposed site visit date, or suggest another date.',
       'After a site visit, tell us if the worker really came.',
@@ -58,7 +59,8 @@ const GUIDE_STEPS = [
     points: [
       'Track each inquiry: Under review, Accepted, or Closed.',
       'Send a new inquiry for another service. One inquiry is for one service only.',
-      'Answer the email we send you with "Yes, proceed" or "No, cancel".',
+      'Answer our emails: "Yes, proceed" books an ocular visit; after the visit we email your quotation.',
+      'Accept the quotation, request a call if you have questions, or cancel.',
     ] },
   { path: null, icon: Bell, title: 'Notifications',
     intro: 'The bell at the top right of the page keeps you updated.',

@@ -1,15 +1,19 @@
 <?php
 // backend/api/inquiries/respond.php
-// PUBLIC (no login): the page the email buttons open.
-//   GET  ?t=<private link>                       → the inquiry summary and the current answer
-//   POST { t, answer: 'proceed' | 'cancel' }     → save the customer's answer
-// "Yes, proceed" is final: the inquiry is marked Won right away (client account + Pending job order,
-//   login details emailed for a new account). See helpers/inquiry-won.php.
-// "No, cancel" is final: the inquiry is closed as Lost right away, so it can't be marked Won.
+// PUBLIC (no login): the page the email buttons open. Two kinds of private links:
+//   first email      answers: proceed | cancel
+//       proceed -> an ocular visit is booked and the client gets the date by email + SMS
+//       cancel  -> Lost
+//   quotation email  answers: proceed | call | cancel
+//       proceed -> Won: client account (login details emailed), contact, job order, "job order created" email
+//       call    -> the admin is asked to call; they send an updated quotation afterwards
+//       cancel  -> Lost
+//   GET  ?t=<private link>              -> the inquiry summary, which kind of link, and the current answer
+//   POST { t, answer }                  -> save the answer (every answer is final for that link)
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../middleware/audit.php';
-require_once __DIR__ . '/../../helpers/inquiry-confirm.php';
+require_once __DIR__ . '/../../helpers/inquiry-flow.php';
 require_once __DIR__ . '/../../helpers/inquiry-won.php';
 
 handleCors();
@@ -23,24 +27,72 @@ function irFail(string $msg, int $code = 422, array $extra = []): never
     exit;
 }
 
-/** Only what the customer needs to see; nothing that identifies other records. */
-function irPublic(array $inq): array
+/** [inquiry, 'first' | 'quote'] for a private link, or [null, null]. */
+function irFind(PDO $pdo, string $token): array
+{
+    if (!preg_match('/^[a-f0-9]{64}$/', $token)) return [null, null];
+    $hash = hash('sha256', $token);
+    $st = $pdo->prepare("SELECT i.*, s.label AS status FROM inquiries i LEFT JOIN statuses s ON s.id = i.status_id
+                         WHERE i.quote_token_hash = ? LIMIT 1");
+    $st->execute([$hash]);
+    if ($r = $st->fetch(PDO::FETCH_ASSOC)) return [$r, 'quote'];
+    $inq = inquiryFindByToken($pdo, $token);
+    return [$inq, $inq ? 'first' : null];
+}
+
+/** 'open', 'closed' or 'expired' for this link. */
+function irState(array $inq, string $kind): string
+{
+    if ($kind === 'first') return inquiryAnswerState($inq);
+    if ((int)$inq['status_id'] !== INQ_STATUS_NEW || $inq['stage'] !== 'quotation' || !empty($inq['quote_answer'])) return 'closed';
+    if (!empty($inq['quote_expires_at']) && $inq['quote_expires_at'] < jobOrderNow()) return 'expired';
+    return 'open';
+}
+
+/** Only what the client needs to see; nothing that identifies other records. */
+function irPublic(PDO $pdo, array $inq, string $kind): array
 {
     $sent = !empty($inq['created_at'])
         ? (new DateTime($inq['created_at'], new DateTimeZone('UTC')))->setTimezone(jobOrderTz())->format('Y-m-d H:i:s')
         : null;
+    $v = inqOcularVisit($pdo, (int)$inq['id']);
     return [
+        'kind'         => $kind,
         'inquiry_code' => $inq['inquiry_code'],
         'first_name'   => $inq['first_name'],
         'service'      => $inq['reason'],
         'address'      => $inq['address'],
-        'sent_at'      => $sent,
-        'answer'       => $inq['customer_answer'],
-        'answer_at'    => $inq['customer_answer_at'],
-        'expires_at'   => $inq['respond_expires_at'],
-        'state'        => inquiryAnswerState($inq),       // open | closed | expired
+        'sent_at'      => $kind === 'quote' ? $inq['quote_sent_at'] : $sent,
+        'answer'       => $kind === 'quote' ? $inq['quote_answer'] : $inq['customer_answer'],
+        'answer_at'    => $kind === 'quote' ? $inq['quote_answer_at'] : $inq['customer_answer_at'],
+        'expires_at'   => $kind === 'quote' ? $inq['quote_expires_at'] : $inq['respond_expires_at'],
+        'state'        => irState($inq, $kind),
+        'stage'        => $inq['stage'],
         'decision'     => (int)$inq['status_id'] === INQ_STATUS_WON ? 'won' : ((int)$inq['status_id'] === INQ_STATUS_LOST ? 'lost' : null),
+        'quote_url'    => $kind === 'quote' ? inqFileUrl($inq['quote_path']) : null,
+        'ocular_start' => $v && (int)$v['status_id'] !== SV_CANCELLED ? $v['start_time'] : null,
+        'ocular_end'   => $v && (int)$v['status_id'] !== SV_CANCELLED ? $v['end_time'] : null,
     ];
+}
+
+function irAudit(array $inq, string $description, array $old, array $new): void
+{
+    $who  = inqName($inq);
+    $code = inqCode($inq);
+    auditLog([
+        'actor_user_id' => $inq['user_id'] ?: null,
+        'actor_name'    => $who,
+        'actor_type'    => $inq['user_id'] ? 'client' : 'guest',
+        'action'        => isset($new['status_id']) ? 'STATUS_CHANGE' : 'UPDATE',
+        'module'        => 'Inquiries',
+        'description'   => $description,
+        'target_type'   => 'inquiry',
+        'target_id'     => (int)$inq['id'],
+        'target_label'  => $code . ' — ' . $who,
+        'old_values'    => $old,
+        'new_values'    => $new,
+        'status'        => 'success',
+    ]);
 }
 
 $method = $_SERVER['REQUEST_METHOD'];
@@ -51,85 +103,97 @@ $token = trim((string)($method === 'POST' ? ($body['t'] ?? '') : ($_GET['t'] ?? 
 
 try {
     $pdo = getDB();
-    $inq = inquiryFindByToken($pdo, $token);
+    [$inq, $kind] = irFind($pdo, $token);
     if (!$inq) irFail('This link is not valid. Please use the buttons in the latest email we sent you.', 404);
 
     if ($method === 'GET') {
-        echo json_encode(['success' => true, 'inquiry' => irPublic($inq)]);
+        echo json_encode(['success' => true, 'inquiry' => irPublic($pdo, $inq, $kind)]);
         exit;
     }
 
-    $answer = (string)($body['answer'] ?? '');
-    if (!in_array($answer, ['proceed', 'cancel'], true)) irFail('Choose Yes, proceed or No, cancel.', 400);
+    $answer  = (string)($body['answer'] ?? '');
+    $allowed = $kind === 'quote' ? ['proceed', 'call', 'cancel'] : ['proceed', 'cancel'];
+    if (!in_array($answer, $allowed, true)) irFail('Choose one of the answers.', 400);
 
-    $state = inquiryAnswerState($inq);
-    if ($state === 'closed')  irFail('Our team has already reviewed this inquiry, so the answer can no longer be changed.', 409, ['inquiry' => irPublic($inq)]);
-    if ($state === 'expired') irFail('This link has expired. Please contact us to continue with your inquiry.', 410, ['inquiry' => irPublic($inq)]);
+    $state = irState($inq, $kind);
+    if ($state === 'closed')  irFail('This link was already answered, so the answer can no longer be changed.', 409, ['inquiry' => irPublic($pdo, $inq, $kind)]);
+    if ($state === 'expired') irFail('This link has expired. Please contact us to continue with your inquiry.', 410, ['inquiry' => irPublic($pdo, $inq, $kind)]);
 
-    if ($answer === 'proceed') {
-        $res = inquiryAutoWon($pdo, (int)$inq['id']);
-        $inq = inquiryFindByToken($pdo, $token);
-        if (!$res['ok'] && $res['reason'] === 'decided') {
-            irFail('Our team has already reviewed this inquiry, so the answer can no longer be changed.', 409, ['inquiry' => irPublic($inq)]);
-        }
+    $id   = (int)$inq['id'];
+    $code = inqCode($inq);
+    $now  = jobOrderNow();
+    $reload = function () use ($pdo, $id, $kind) { return irPublic($pdo, inqLoad($pdo, $id), $kind); };
+
+    // ── "No, cancel" (either email): Lost ───────────────────────────────────
+    if ($answer === 'cancel') {
+        $col = $kind === 'quote' ? 'quote_answer' : 'customer_answer';
+        $upd = $pdo->prepare("UPDATE inquiries SET $col = 'cancel', {$col}_at = ?, status_id = ?, stage = NULL WHERE id = ? AND status_id = ?");
+        $upd->execute([$now, INQ_STATUS_LOST, $id, INQ_STATUS_NEW]);
+        if ($upd->rowCount() === 0) irFail('This inquiry is already closed.', 409, ['inquiry' => $reload()]);
+        inquiryCloseVisits($pdo, $id, 'The client cancelled the inquiry, so this ocular visit is cancelled.');
+        irAudit($inq, $kind === 'quote'
+                ? 'Client declined the quotation of inquiry ' . $code . ' (marked as Lost automatically)'
+                : 'Client cancelled inquiry ' . $code . ' (marked as Lost automatically)',
+            [$col => $inq[$col], 'status_id' => (int)$inq['status_id']], [$col => 'cancel', 'status_id' => INQ_STATUS_LOST]);
+        echo json_encode(['success' => true, 'message' => 'Your inquiry has been cancelled. Thank you for letting us know.', 'inquiry' => $reload()]);
+        exit;
+    }
+
+    // ── First email: "Yes, proceed" -> ocular visit ─────────────────────────
+    if ($kind === 'first') {
+        $res = inquiryStartOcular($pdo, $id, true);
+        if (!$res['ok'] && $res['reason'] === 'closed') irFail('This inquiry is already closed.', 409, ['inquiry' => $reload()]);
         if (!$res['ok']) {
-            // Could not finish it here (e.g. the email belongs to a staff account): keep the answer for the admin
-            $pdo->prepare("UPDATE inquiries SET customer_answer = 'proceed', customer_answer_at = ? WHERE id = ? AND status_id = ?")
-                ->execute([jobOrderNow(), $inq['id'], INQ_STATUS_NEW]);
-            $inq = inquiryFindByToken($pdo, $token);
-            echo json_encode(['success' => true, 'message' => 'Thank you! Our team will review your inquiry and contact you soon.', 'inquiry' => irPublic($inq)]);
-            exit;
+            // Keep the answer; the admin books the visit by hand
+            $pdo->prepare("UPDATE inquiries SET customer_answer = 'proceed', customer_answer_at = ?, stage = 'ocular' WHERE id = ? AND status_id = ?")
+                ->execute([$now, $id, INQ_STATUS_NEW]);
         }
+        $pub = $reload();
+        $when = $pub['ocular_start']
+            ? ' on ' . (new DateTime($pub['ocular_start'], jobOrderTz()))->format('l, F j') . ', ' . (new DateTime($pub['ocular_start'], jobOrderTz()))->format('g:i A')
+              . ' – ' . (new DateTime($pub['ocular_end'], jobOrderTz()))->format('g:i A')
+            : '';
         echo json_encode([
             'success' => true,
-            'message' => $res['new_account']
-                ? 'Thank you! Your inquiry has been accepted. We sent your SkillConnect login details to your email so you can follow your project.'
-                : 'Thank you! Your inquiry has been accepted and added to your SkillConnect account. Sign in to follow your project.',
-            'inquiry' => irPublic($inq),
+            'message' => $when
+                ? 'Thank you! We scheduled an ocular visit' . $when . '. We sent the details to your email and mobile number.'
+                : 'Thank you! Our team will contact you to schedule the ocular visit.',
+            'inquiry' => $pub,
         ]);
         exit;
     }
 
-    if ($inq['customer_answer'] !== $answer) {
-        $now = jobOrderNow();
-        $newStatus = $answer === 'cancel' ? INQ_STATUS_LOST : INQ_STATUS_NEW;
-        $upd = $pdo->prepare("UPDATE inquiries SET customer_answer = ?, customer_answer_at = ?, status_id = ? WHERE id = ? AND status_id = ?");
-        $upd->execute([$answer, $now, $newStatus, $inq['id'], INQ_STATUS_NEW]);
-        if ($upd->rowCount() === 0) {
-            // The admin decided a moment ago: show the customer the current state instead
-            $inq = inquiryFindByToken($pdo, $token);
-            irFail('Our team has already reviewed this inquiry, so the answer can no longer be changed.', 409, ['inquiry' => irPublic($inq)]);
-        }
-
-        $who  = trim($inq['first_name'] . ' ' . $inq['last_name']);
-        $code = $inq['inquiry_code'] ?: ('#' . $inq['id']);
-        auditLog([
-            'actor_user_id'  => $inq['user_id'] ?: null,
-            'actor_name'     => $who,
-            'actor_type'     => $inq['user_id'] ? 'client' : 'guest',
-            'action'         => 'UPDATE',
-            'module'         => 'Inquiries',
-            'description'    => $answer === 'proceed'
-                ? 'Customer confirmed they want to proceed with inquiry ' . $code
-                : 'Customer cancelled inquiry ' . $code . ' (marked as Lost automatically)',
-            'target_type'    => 'inquiry',
-            'target_id'      => (int)$inq['id'],
-            'target_label'   => $code . ' — ' . $who,
-            'old_values'     => ['customer_answer' => $inq['customer_answer'], 'status_id' => (int)$inq['status_id']],
-            'new_values'     => ['customer_answer' => $answer, 'status_id' => $newStatus],
-            'status'         => 'success',
-        ]);
-        $inq['customer_answer']    = $answer;
-        $inq['customer_answer_at'] = $now;
-        $inq['status_id']          = $newStatus;
+    // ── Quotation: "Request a call" ─────────────────────────────────────────
+    if ($answer === 'call') {
+        $upd = $pdo->prepare("UPDATE inquiries SET quote_answer = 'call', quote_answer_at = ?, stage = 'call_requested'
+                              WHERE id = ? AND status_id = ? AND stage = 'quotation' AND quote_answer IS NULL");
+        $upd->execute([$now, $id, INQ_STATUS_NEW]);
+        if ($upd->rowCount() === 0) irFail('This link was already answered.', 409, ['inquiry' => $reload()]);
+        irAudit($inq, 'Client requested a call about the quotation of inquiry ' . $code,
+            ['quote_answer' => $inq['quote_answer']], ['quote_answer' => 'call']);
+        echo json_encode(['success' => true,
+            'message' => 'Thank you! Our team will call you at ' . ($inq['mobile'] ?: 'your mobile number') . ' to talk about the quotation.',
+            'inquiry' => $reload()]);
+        exit;
     }
 
+    // ── Quotation: "Yes, proceed" -> Won ────────────────────────────────────
+    $res = inquiryAutoWon($pdo, $id);
+    if (!$res['ok'] && $res['reason'] === 'decided') irFail('This inquiry is already closed.', 409, ['inquiry' => $reload()]);
+    if (!$res['ok']) {
+        // e.g. the email belongs to a staff account: keep the answer for the admin
+        $pdo->prepare("UPDATE inquiries SET quote_answer = 'proceed', quote_answer_at = ? WHERE id = ? AND status_id = ?")
+            ->execute([$now, $id, INQ_STATUS_NEW]);
+        echo json_encode(['success' => true, 'message' => 'Thank you! Our team will contact you to set up your job order.', 'inquiry' => $reload()]);
+        exit;
+    }
+    inquiryJobOrderCreatedMail($pdo, (int)$res['job_order_id']);
     echo json_encode([
         'success' => true,
-        'message' => $answer === 'proceed'
-            ? 'Thank you! Our team will review your inquiry and contact you soon.'
-            : 'Your inquiry has been cancelled. Thank you for letting us know.',
-        'inquiry' => irPublic($inq),
+        'message' => $res['new_account']
+            ? 'Thank you! Your job order is created. We emailed your SkillConnect login details so you can follow your project and sign the contract.'
+            : 'Thank you! Your job order is created and added to your SkillConnect account. Sign in to follow your project.',
+        'inquiry' => $reload(),
     ]);
 } catch (PDOException $e) {
     error_log('[SkillConnect] inquiry respond failed: ' . $e->getMessage());

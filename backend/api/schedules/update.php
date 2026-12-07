@@ -9,6 +9,7 @@ require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../middleware/audit.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
 require_once __DIR__ . '/../../helpers/site-visits.php';
+require_once __DIR__ . '/../../helpers/inquiry-flow.php';   // ocular visits of inquiries
 
 handleCors();
 header('Content-Type: application/json');
@@ -68,6 +69,9 @@ try {
         if (!empty($before['job_order_id']) && $workerChanged) {
             $jo = svLoadJob($pdo, (int)$before['job_order_id']);
             if ($jo && ($err = svCheckWorker($pdo, $jo, $new['visit_type'] ?: 'other', (int)$new['worker_user_id']))) svFail($err);
+        } elseif (!empty($before['inquiry_id']) && $workerChanged) {
+            // Ocular visit of an inquiry: the worker needs the inquiry's service and a valid license
+            if ($err = svCheckWorker($pdo, svInquiryAsJob($pdo, (int)$before['inquiry_id']), 'ocular', (int)$new['worker_user_id'])) svFail($err);
         }
         if ($clash = svWorkerClash($pdo, (int)$new['worker_user_id'], $new['start_time'], $new['end_time'], $id)) {
             svFail('This worker already has visit ' . $clash . ' at that time.');
@@ -121,10 +125,17 @@ try {
         ]));
     }
 
+    // Ocular visit of an inquiry: the client (who may have no account yet) gets an email + SMS
+    $inquiryVisit = !empty($before['inquiry_id']) && empty($before['job_order_id']);
+    if ($inquiryVisit) {
+        if ($new['status_id'] === SV_CANCELLED && (int)$before['status_id'] !== SV_CANCELLED) inquiryVisitNotice($pdo, $id, 'cancelled');
+        elseif ($stillOpen && $timeChanged) inquiryVisitNotice($pdo, $id, 'moved');
+    }
+
     // Tell the workers (and the customer for visits they agreed on)
     $label       = svTypeLabel($after['visit_type']);
     $workerSaw   = svWorkerCanSee($before);
-    $customerToo = !empty($before['auto_created']);
+    $customerToo = !empty($before['auto_created']) && !$inquiryVisit;
     if ($new['status_id'] === SV_CANCELLED && (int)$before['status_id'] !== SV_CANCELLED) {
         if ($before['worker_user_id'] && $workerSaw) svNotify($pdo, $id, 'visit_update', $label . ' cancelled', 'This site visit was cancelled.', (int)$before['worker_user_id']);
         if ($customerToo) svMailCustomer($pdo, $id, 'Your site visit is cancelled', ['The site visit below is cancelled. We will contact you if a new visit is needed.']);

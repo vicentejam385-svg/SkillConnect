@@ -3,7 +3,8 @@
 // The assigned worker checks in at the site visit.
 //   POST multipart: schedule_id, note, photo (JPG/PNG, max 5 MB)
 // Allowed from 1 hour before the visit starts until the visit ends.
-// The customer is then asked (email + bell) to confirm that the worker came.
+// For a job order visit the client is then asked (email + bell) to confirm that the worker came.
+// For the ocular visit of an inquiry, the admin is the next step (send the quotation).
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
 require_once __DIR__ . '/../../config/db.php';
@@ -53,25 +54,30 @@ try {
         ->execute([$now, $saved['path'], $note, SV_IN_PROGRESS, $id]);
 
     $code = $v['schedule_code'] ?? ('#' . $id);
+    $for  = !empty($v['job_order_code']) ? ' for job order ' . $v['job_order_code']
+          : (!empty($v['inquiry_code']) ? ' for inquiry ' . $v['inquiry_code'] : '');
     auditLog(array_merge(auditActor($auth), [
         'action'       => 'UPDATE',
         'module'       => 'Schedules',
-        'description'  => 'Checked in at site visit ' . $code . ($v['job_order_code'] ?? '' ? ' for job order ' . $v['job_order_code'] : ''),
+        'description'  => 'Checked in at site visit ' . $code . $for,
         'target_type'  => 'schedule',
         'target_id'    => $id,
         'target_label' => $code,
         'new_values'   => ['checkin_at' => $now, 'note' => $note],
     ]));
 
-    // Ask the customer to confirm that the worker came
-    if (!empty($v['client_user_id']) || !empty($v['job_client_id'])) {
+    // Job order visit: ask the client to confirm that the worker came
+    $jobVisit = !empty($v['job_order_id']);
+    if ($jobVisit && (!empty($v['client_user_id']) || !empty($v['job_client_id']))) {
         svMailCustomer($pdo, $id, 'Did our worker visit your place?', [
             ($v['worker_name'] ?? 'Our worker') . ' checked in for your site visit today.',
             'Please open your account and tell us if the worker really came. This helps us make sure every visit happens.',
         ], 'Answer now');
     }
 
-    echo json_encode(['success' => true, 'message' => 'Checked in. The customer will be asked to confirm your visit.']);
+    echo json_encode(['success' => true, 'message' => $jobVisit
+        ? 'Checked in. The customer will be asked to confirm your visit.'
+        : 'Checked in. The admin will prepare the quotation from your note.']);
 } catch (PDOException $e) {
     error_log('[checkin] ' . $e->getMessage());
     http_response_code(500);

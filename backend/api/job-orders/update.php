@@ -114,6 +114,21 @@ if (!$before) {
     exit;
 }
 
+// ── Contract first: a Pending job order moves on only after the client uploaded the signed contract ──
+if (array_key_exists('status_id', $data) && (int)$before['status_id'] === JO_STATUS_PENDING
+    && !in_array((int)$data['status_id'], [JO_STATUS_PENDING, JO_STATUS_CANCELLED], true)
+    && empty($before['signed_at'])) {
+    http_response_code(422);
+    echo json_encode([
+        'success' => false,
+        'code'    => 'contract_unsigned',
+        'error'   => empty($before['contract_path'])
+            ? 'Send the contract first. The job order moves on once the client uploads the signed copy.'
+            : 'Waiting for the client to upload the signed contract. The job order moves on after that.',
+    ]);
+    exit;
+}
+
 // ── Start date: at least 3 days from today, and no Saturday, Sunday or holiday (only checked when it changes) ──
 if (!empty($data['start_date']) && (string)$data['start_date'] !== (string)($before['start_date'] ?? '')) {
     // Demo mode: only past dates are blocked

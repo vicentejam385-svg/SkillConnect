@@ -75,7 +75,7 @@ const MONTH_NAMES = ['January','February','March','April','May','June','July','A
 const WEEKDAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']
 
 const TYPES = {
-  ocular:   { label: 'Ocular inspection',   short: 'Ocular',   hint: 'Check the site before the work starts.', cls: 'bg-violet-50 text-violet-700 ring-violet-200', chip: 'bg-violet-50 text-violet-800 border-violet-400' },
+  ocular:   { label: 'Ocular inspection',   short: 'Ocular',   hint: 'Check the site of an inquiry before the quotation is sent.', cls: 'bg-violet-50 text-violet-700 ring-violet-200', chip: 'bg-violet-50 text-violet-800 border-violet-400' },
   progress: { label: 'Progress inspection', short: 'Progress', hint: 'Check the work while the job is running.',                     cls: 'bg-sky-50 text-sky-700 ring-sky-200',          chip: 'bg-sky-50 text-sky-800 border-sky-400' },
   other:    { label: 'Other visit',         short: 'Visit',    hint: 'Any other reason to go to the site.',                          cls: 'bg-slate-100 text-slate-600 ring-slate-200',   chip: 'bg-slate-50 text-slate-700 border-slate-400' },
 }
@@ -317,6 +317,8 @@ export default function SchedulesPage() {
   }, [visits, selectedDay, listView, q])
 
   const pendingRequests = visits.filter(v => Number(v.pending_requests) > 0).length
+  // Ocular visits of inquiries that still need a worker
+  const noWorker = visits.filter(v => v.inquiry_id && !v.job_order_id && !v.worker_user_id && OPEN.includes(v.status))
   const toPick = visits.filter(v => v.waiting_for === 'admin')
 
   const changeStatus = async (visit, status_id, msg) => {
@@ -337,7 +339,7 @@ export default function SchedulesPage() {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-[28px] font-semibold text-slate-900 tracking-tight">Site visits</h1>
-          <p className="text-sm text-slate-500 mt-1">Monday to Friday. When a worker takes a job, the ocular visit date is sent to the customer and the worker to agree on.</p>
+          <p className="text-sm text-slate-500 mt-1">Monday to Friday. Ocular visits are booked automatically when a client proceeds with an inquiry; assign a worker to each one.</p>
         </div>
         <button onClick={() => setForm({})} className={`${btnPrimary} self-start sm:self-auto`}><Plus size={16} {...ICON} /> Plan site visit</button>
       </div>
@@ -347,6 +349,14 @@ export default function SchedulesPage() {
           <CalendarClock size={16} {...ICON} className="text-slate-400 flex-shrink-0" />
           <p className="flex-1">{pendingRequests} visit{pendingRequests > 1 ? 's have' : ' has'} a reschedule request from the worker. Answer it on the dashboard.</p>
           <button onClick={() => navigate('/admin/dashboard')} className="text-sm font-medium text-emerald-700 hover:underline underline-offset-2 whitespace-nowrap">Open dashboard</button>
+        </div>
+      )}
+
+      {noWorker.length > 0 && (
+        <div className="flex items-center gap-2.5 px-3.5 py-3 rounded-lg border border-amber-200 bg-amber-50/60 text-sm text-slate-700">
+          <HardHat size={16} {...ICON} className="text-amber-600 flex-shrink-0" />
+          <p className="flex-1">{noWorker.length === 1 ? '1 ocular visit needs' : `${noWorker.length} ocular visits need`} a worker. The client already has the date.</p>
+          <button onClick={() => setForm({ visit: noWorker[0] })} className="text-sm font-medium text-emerald-700 hover:underline underline-offset-2 whitespace-nowrap">Assign worker</button>
         </div>
       )}
 
@@ -477,7 +487,8 @@ export default function SchedulesPage() {
                         </div>
                         <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
                           <Clock size={12} {...ICON} />{fmtTime(v._start)} – {fmtTime(v._end)}
-                          {v.job_order_code && <span className="text-emerald-700 font-medium">· {v.job_order_code}</span>}
+                          {v.job_order_code ? <span className="text-emerald-700 font-medium">· {v.job_order_code}</span>
+                            : v.inquiry_code ? <span className="text-violet-700 font-medium">· {v.inquiry_code}</span> : null}
                           {Number(v.pending_requests) > 0 && <span className="text-amber-700">· reschedule asked</span>}
                           {v.answer_late && <span className="text-amber-700">· no answer for 2+ days</span>}
                         </p>
@@ -530,7 +541,7 @@ function VisitDetails({ visit, onClose, onEdit, onStatus, onOpenJob, onFinal, on
     setBusy(false)
   }
   const open = OPEN.includes(visit.status)
-  const legacy = !visit.job_order_id
+  const legacy = !visit.job_order_id && !visit.inquiry_id
 
   const run = async (status_id, msg) => {
     setBusy(true)
@@ -543,6 +554,7 @@ function VisitDetails({ visit, onClose, onEdit, onStatus, onOpenJob, onFinal, on
     { icon: CalendarDays, label: 'Date', value: fmtDate(visit._start, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) },
     { icon: Clock,        label: 'Time', value: `${fmtTime(visit._start)} – ${fmtTime(visit._end)}${visit._end && !sameDay(visit._start, visit._end) ? ` (${fmtDate(visit._end)})` : ''}` },
     { icon: Briefcase,    label: 'Job order', value: visit.job_order_code ? `${visit.job_order_code}${visit.service ? ` · ${visit.service}` : ''}${visit.job_status ? ` · ${visit.job_status}` : ''}` : null },
+    { icon: FileText,     label: 'Inquiry', value: !visit.job_order_code && visit.inquiry_code ? `${visit.inquiry_code}${visit.service ? ` · ${visit.service}` : ''}` : null },
     { icon: HardHat,      label: 'Worker', value: visit.worker_name || null },
     { icon: User,         label: 'Client', value: visit.client_name || null },
     { icon: Smartphone,   label: 'Client mobile', value: visit.client_mobile || null },
@@ -788,6 +800,8 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   const [mode,   setMode]   = useState('auto')   // ocular on a Scheduled job: 'auto' (customer and worker agree) or 'manual'
   const holidays = useHolidays()
   const jobLocked = !!editing || !!initial.fromJob
+  // Ocular visit of an inquiry (no job order yet)
+  const inquiryVisit = !!(editing && !editing.job_order_id && editing.inquiry_id)
 
   const job = jobs.find(j => String(j.id) === String(jobId)) || null
   // Ocular inspection can't be picked again once the job order has one (unless editing that same visit)
@@ -834,10 +848,10 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
 
   // Workers who could go (and which visit types fit the job's status)
   useEffect(() => {
-    if (!jobId) { setOpts({ workers: [], allowed_types: [], service: null, loading: false }); return }
+    if (!jobId && !inquiryVisit) { setOpts({ workers: [], allowed_types: [], service: null, loading: false }); return }
     let alive = true
     setOpts(o => ({ ...o, loading: true }))
-    apiGet('/api/schedules/workers.php', { job_order_id: jobId, start, end, exclude: editing?.id || '' })
+    apiGet('/api/schedules/workers.php', { ...(inquiryVisit ? { inquiry_id: editing.inquiry_id } : { job_order_id: jobId }), start, end, exclude: editing?.id || '' })
       .then(d => { if (alive) setOpts({ workers: d.workers || [], allowed_types: d.allowed_types || [], service: d.service, loading: false }) })
       .catch(() => { if (alive) setOpts(o => ({ ...o, loading: false })) })
     return () => { alive = false }
@@ -873,7 +887,7 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   const fmtShort = k => fmtDate(parseDT(`${k} 00:00`), { weekday: 'short', month: 'short', day: 'numeric' })
 
   const missing = {}
-  if (!jobId) missing.job = 'Choose a job order.'
+  if (!jobId && !inquiryVisit) missing.job = 'Choose a job order.'
   if (!type) missing.type = 'Choose the type of visit.'
   if (!date) missing.date = 'Pick a date.'
   else if (isWeekend(date)) missing.date = 'Site visits are Monday to Friday only.'
@@ -929,8 +943,17 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
       <div className="px-6 py-6 overflow-y-auto flex-1 custom-scroll space-y-5">
         {/* Job order */}
         <div>
-          <label className={labelCls}>Job order</label>
-          {jobLocked ? (
+          <label className={labelCls}>{inquiryVisit ? 'Inquiry' : 'Job order'}</label>
+          {inquiryVisit ? (
+            <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+              <span className="w-8 h-8 rounded-lg bg-white ring-1 ring-slate-200 text-slate-500 flex items-center justify-center flex-shrink-0"><FileText size={15} {...ICON} /></span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-900 truncate">{editing.inquiry_code}<span className="font-normal text-slate-500"> · {editing.service || 'Ocular inspection'}</span></p>
+                <p className="text-xs text-slate-500 truncate">{editing.client_name || '—'} · {editing.address || 'No address'}</p>
+              </div>
+              <span className="text-[11px] text-slate-400 flex-shrink-0">Fixed</span>
+            </div>
+          ) : jobLocked ? (
             <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
               <span className="w-8 h-8 rounded-lg bg-white ring-1 ring-slate-200 text-slate-500 flex items-center justify-center flex-shrink-0"><Briefcase size={15} {...ICON} /></span>
               <div className="min-w-0 flex-1">
@@ -955,14 +978,14 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
             </div>
           )}
           {fieldError('job')}
-          {!jobs.length && <p className="text-xs text-slate-500 mt-1.5">Only job orders that are Under Review, Scheduled or In Progress can have a site visit. 1-day jobs have no site visits.</p>}
+          {!jobs.length && !inquiryVisit && <p className="text-xs text-slate-500 mt-1.5">Only job orders that are Under Review, Scheduled or In Progress can have a site visit. 1-day jobs have no site visits.</p>}
           {job && (
             <p className="text-xs text-slate-500 mt-1.5 flex items-start gap-1.5"><MapPin size={12} {...ICON} className="mt-0.5 flex-shrink-0" />{job.client_address || 'No address'}</p>
           )}
         </div>
 
         {/* Type */}
-        {jobId && (
+        {(jobId || inquiryVisit) && (
           <div>
             <div className="flex items-center gap-1.5 mb-1.5">
               <p className="text-sm font-medium text-slate-700">Type of visit</p>
@@ -1085,7 +1108,7 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
         </div>
 
         {/* Worker */}
-        {jobId && (
+        {(jobId || inquiryVisit) && (
           <div>
             <label className={labelCls}>Who goes</label>
             <div className="relative">

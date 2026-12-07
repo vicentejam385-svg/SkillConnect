@@ -2,7 +2,8 @@
 // backend/helpers/site-visits.php
 //
 // Site visits (the `schedules` table):
-//   ocular    inspection while the job order is Under Review (before the dates are agreed)
+//   ocular    inspection of an INQUIRY, before the quotation (booked when the client proceeds, see inquiry-flow.php).
+//             Older ocular visits of job orders are still shown, but new ones are only made from inquiries.
 //   progress  inspection while the job is Scheduled / In Progress
 //   other     anything else
 // Visits are Monday to Friday only, one day each, and a worker can't have two visits at the same time.
@@ -45,9 +46,11 @@ function svLoad(PDO $pdo, int $id): ?array
         "SELECT sc.*, s.label AS status,
                 TRIM(CONCAT(COALESCE(w.first_name,''),' ',COALESCE(w.last_name,''))) AS worker_name,
                 w.email AS worker_email,
-                TRIM(CONCAT(COALESCE(c.first_name,''),' ',COALESCE(c.last_name,''))) AS client_name,
-                c.mobile AS client_mobile,
-                c.email AS client_email,
+                COALESCE(NULLIF(TRIM(CONCAT(COALESCE(c.first_name,''),' ',COALESCE(c.last_name,''))), ''),
+                         TRIM(CONCAT(COALESCE(i.first_name,''),' ',COALESCE(i.last_name,'')))) AS client_name,
+                COALESCE(c.mobile, i.mobile) AS client_mobile,
+                COALESCE(c.email, i.email) AS client_email,
+                i.inquiry_code,
                 jo.job_order_code, jo.status_id AS job_status_id, jo.worker_user_id AS job_worker_id,
                 jo.client_user_id AS job_client_id, jo.start_date AS job_start_date, jo.end_date AS job_end_date,
                 COALESCE(NULLIF(c.address, ''), i.address) AS address,
@@ -57,7 +60,7 @@ function svLoad(PDO $pdo, int $id): ?array
          LEFT JOIN users w      ON w.id  = sc.worker_user_id
          LEFT JOIN job_orders jo ON jo.id = sc.job_order_id
          LEFT JOIN users c      ON c.id  = COALESCE(sc.client_user_id, jo.client_user_id)
-         LEFT JOIN inquiries i  ON i.id  = jo.inquiry_id
+         LEFT JOIN inquiries i  ON i.id  = COALESCE(sc.inquiry_id, jo.inquiry_id)
          LEFT JOIN specializations sp ON sp.name = COALESCE(NULLIF(i.reason, ''), jo.description)
          WHERE sc.id = ?"
     );
@@ -83,6 +86,20 @@ function svLoadJob(PDO $pdo, int $id): ?array
     $st->execute([$id]);
     $row = $st->fetch(PDO::FETCH_ASSOC);
     return $row ?: null;
+}
+
+/** An inquiry shaped like a job order, so the worker checks and pickers work for its ocular visit. */
+function svInquiryAsJob(PDO $pdo, int $inquiryId): array
+{
+    $st = $pdo->prepare(
+        "SELECT i.id AS inquiry_id, i.inquiry_code, i.address, sp.id AS service_id, COALESCE(sp.name, i.reason) AS service,
+                TRIM(CONCAT(i.first_name,' ',i.last_name)) AS client_name
+         FROM inquiries i LEFT JOIN specializations sp ON sp.name = i.reason
+         WHERE i.id = ?"
+    );
+    $st->execute([$inquiryId]);
+    $row = $st->fetch(PDO::FETCH_ASSOC) ?: ['inquiry_id' => $inquiryId, 'service_id' => null, 'service' => null];
+    return $row + ['id' => 0, 'worker_user_id' => null, 'status_id' => 0, 'start_date' => null, 'end_date' => null, 'contract_name' => null];
 }
 
 /** A 1-day job has no site visits at all (no ocular, no progress). Site visits start from 2-day contracts. */
@@ -166,9 +183,9 @@ function svWorkerOptions(PDO $pdo, array $jo, ?string $start, ?string $end, ?int
 /** Which visit types are allowed for this job order status. */
 function svAllowedTypes(int $jobStatus): array
 {
-    if ($jobStatus === JO_STATUS_UNDER_REVIEW) return ['ocular', 'other'];
-    // Scheduled: the ocular visit normally comes automatically, but the admin can still plan one by hand
-    if ($jobStatus === JO_STATUS_SCHEDULED) return ['ocular', 'progress', 'other'];
+    // Ocular visits now belong to the inquiry (before the quotation), so job orders don't get new ones
+    if ($jobStatus === JO_STATUS_UNDER_REVIEW) return ['other'];
+    if ($jobStatus === JO_STATUS_SCHEDULED) return ['progress', 'other'];
     if (in_array($jobStatus, [JO_STATUS_IN_PROGRESS, JO_STATUS_ACTIVE], true)) return ['progress', 'other'];
     return [];
 }
@@ -225,6 +242,7 @@ function svNotify(PDO $pdo, int $visitId, string $type, string $title, ?string $
         $lines[] = '<strong>' . $e(svTypeLabel($v['visit_type'])) . '</strong> · ' . $e(svFmtSlot($v['start_time'], $v['end_time']));
         if (!empty($v['address'])) $lines[] = 'Address: ' . $e($v['address']);
         if (!empty($v['job_order_code'])) $lines[] = 'Job order: ' . $e($v['job_order_code']) . ($v['service'] ? ' (' . $e($v['service']) . ')' : '');
+        elseif (!empty($v['inquiry_code'])) $lines[] = 'Inquiry: ' . $e($v['inquiry_code']) . ($v['service'] ? ' (' . $e($v['service']) . ')' : '');
         $html = jobOrderMailHtml($worker['n'] ?: 'Worker', $title, $lines, 'Open my schedule', JOB_OFFER_APP_URL . '/worker/schedules');
         jobOfferSendMail($worker['email'], $worker['n'] ?: '', $title, $html);
     } catch (Throwable $e) {
@@ -431,6 +449,8 @@ function svMailCustomer(PDO $pdo, int $visitId, string $subject, array $lines, s
     try {
         $v = svLoad($pdo, $visitId);
         if (!$v || empty($v['client_email'])) return;
+        // Ocular visit of an inquiry: the client is told by inquiryVisitNotice() (email + SMS), not here
+        if (!empty($v['inquiry_id']) && empty($v['job_order_id'])) return;
         $e   = fn($x) => htmlspecialchars((string)$x, ENT_QUOTES, 'UTF-8');
         $all = $lines;
         $all[] = '<strong>' . $e(svTypeLabel($v['visit_type'])) . '</strong> · ' . $e(svFmtSlot($v['start_time'], $v['end_time']));

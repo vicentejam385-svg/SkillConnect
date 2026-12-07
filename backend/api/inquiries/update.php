@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
 require_once __DIR__ . '/../../middleware/audit.php';
+require_once __DIR__ . '/../../helpers/inquiry-flow.php';
 
 handleCors();
 header('Content-Type: application/json');
@@ -70,6 +71,15 @@ try {
 
     $params[] = $id;
     $pdo->prepare("UPDATE inquiries SET " . implode(', ', $set) . " WHERE id = ?")->execute($params);
+
+    // Closed (Won / Lost) by the admin: no stage any more, and an open ocular visit is cancelled
+    if (array_key_exists('status_id', $body) && in_array((int)$body['status_id'], [INQ_STATUS_WON, INQ_STATUS_LOST], true)
+        && (int)$before['status_id'] === INQ_STATUS_NEW) {
+        $pdo->prepare("UPDATE inquiries SET stage = NULL WHERE id = ?")->execute([$id]);
+        if ((int)$body['status_id'] === INQ_STATUS_LOST) {
+            inquiryCloseVisits($pdo, $id, 'The inquiry was closed, so this ocular visit is cancelled.');
+        }
+    }
 
     // Replaces the missing v_inquiries_full view
     $view = $pdo->prepare("

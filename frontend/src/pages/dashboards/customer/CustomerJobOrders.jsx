@@ -2,9 +2,9 @@ import { useState, useEffect, useMemo } from 'react'
 import {
   ClipboardList, MapPin, Calendar, Search, CheckCircle2, Image as ImageIcon, Flag,
   CalendarCheck, CalendarDays, Hourglass, HardHat, FileText, Hash, Wallet, ChevronDown, AlertCircle, RefreshCw, Eye,
-  Download,
+  Download, Upload,
 } from 'lucide-react'
-import { apiGet, apiPost } from '../../../utils/api'
+import api, { apiGet, apiPost } from '../../../utils/api'
 import { DEMO_MODE } from '../../../utils/demo'
 import { downloadJobOrderPdf } from '../../../utils/jobOrderPdf'
 import {
@@ -134,6 +134,7 @@ export default function CustomerJobOrdersPage() {
                     <Meta icon={HardHat} label="Worker" value={jo.worker_name} />
                   </dl>
 
+                  <ContractCard jo={jo} onDone={done} />
                   {visitsFor(visits, jo.id).map(v => <VisitCard key={v.id} visit={v} onDone={done} />)}
                   {jo.finished_at && jo.status === 'In Progress' && <ConfirmCard jo={jo} onDone={done} />}
                   {!jo.finished_at && jo.issue_note && jo.status === 'In Progress' && (
@@ -480,6 +481,79 @@ function ProgressPhotos({ jobId }) {
           {all ? 'Show fewer' : `Show all ${photos.length} photos`}<ChevronDown size={15} {...ICON} className={all ? 'rotate-180' : ''} />
         </button>
       )}
+    </div>
+  )
+}
+// ── Contract: download, sign, upload the signed copy ───────────
+function ContractCard({ jo, onDone }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const open = !['Complete', 'Cancelled'].includes(jo.status)
+  const canReplace = ['Pending', 'Under Review'].includes(jo.status)
+
+  if (!jo.contract_path) {
+    if (jo.status !== 'Pending') return null
+    return (
+      <p className="mt-4 flex items-start gap-2 rounded-xl bg-slate-50 ring-1 ring-slate-200 px-3.5 py-3 text-[13px] text-slate-600">
+        <Hourglass size={16} {...ICON} className="flex-shrink-0 mt-0.5 text-slate-400" />
+        We’re preparing your contract. We’ll email you when it’s ready to sign.
+      </p>
+    )
+  }
+
+  const upload = async f => {
+    setError(null)
+    if (!f) return
+    if (!['application/pdf', 'image/jpeg', 'image/png'].includes(f.type)) return setError('Upload a PDF, JPG or PNG file.')
+    if (f.size > 10 * 1024 * 1024) return setError('The file is too big. The limit is 10 MB.')
+    setBusy(true)
+    try {
+      const fd = new FormData()
+      fd.append('job_order_id', jo.id)
+      fd.append('signed', f)
+      const res = (await api.post('/api/job-orders/signed-contract.php', fd, { headers: { 'Content-Type': 'multipart/form-data' } })).data
+      if (res?.success === false) throw new Error(res.error)
+      onDone(res?.message || 'Signed contract uploaded.', 'success')
+    } catch (e) { setError(e?.response?.data?.error || e?.message || 'Could not upload the file.') }
+    setBusy(false)
+  }
+
+  const signed = !!jo.signed_at
+  const UploadBtn = ({ label, primary }) => (
+    <label className={`${primary ? btnSmPrimary : btnSmSecondary} cursor-pointer ${busy ? 'pointer-events-none opacity-60' : ''}`}>
+      <input type="file" accept="application/pdf,image/jpeg,image/png" className="sr-only" disabled={busy}
+        onChange={e => { upload(e.target.files?.[0]); e.target.value = '' }} />
+      {busy ? <RefreshCw size={14} {...ICON} className="animate-spin" /> : <Upload size={15} {...ICON} />}{busy ? 'Uploading…' : label}
+    </label>
+  )
+
+  return (
+    <div className={`mt-4 rounded-xl p-3.5 sm:p-4 ring-1 ${signed ? 'bg-slate-50 ring-slate-200' : 'bg-emerald-50/70 ring-emerald-200'}`}>
+      <div className="flex items-start gap-3">
+        <span className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ring-1 bg-white ${signed ? 'text-slate-500 ring-slate-200' : 'text-emerald-600 ring-emerald-200'}`}>
+          <FileText size={17} {...ICON} />
+        </span>
+        <div className="flex-1 min-w-0">
+          <p className={`text-sm font-semibold ${signed ? 'text-slate-900' : 'text-emerald-900'}`}>
+            {signed ? `Signed contract received on ${fmtDate(jo.signed_at)}` : 'Your contract is ready to sign'}
+          </p>
+          <p className={`text-xs mt-1 ${signed ? 'text-slate-500' : 'text-emerald-800/80'}`}>
+            {signed ? 'Thank you! We will schedule the work and keep you posted.'
+              : 'Download and print the contract, sign it, then upload the signed copy (PDF or a clear photo).'}
+          </p>
+          <div className="flex flex-col sm:flex-row flex-wrap gap-2 mt-3">
+            <a href={`${HOST}/${jo.contract_path}`} target="_blank" rel="noreferrer" className={btnSmSecondary}>
+              <Download size={15} {...ICON} />Download contract
+            </a>
+            {signed && jo.signed_contract_path && (
+              <a href={`${HOST}/${jo.signed_contract_path}`} target="_blank" rel="noreferrer" className={btnSmSecondary}><Eye size={15} {...ICON} />View my signed copy</a>
+            )}
+            {open && !signed && <UploadBtn label="Upload signed contract" primary />}
+            {open && signed && canReplace && <UploadBtn label="Replace signed copy" />}
+          </div>
+          {error && <p className="cx-shake mt-2 flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={13} {...ICON} />{error}</p>}
+        </div>
+      </div>
     </div>
   )
 }

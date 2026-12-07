@@ -62,8 +62,10 @@ try {
                      OR CONCAT(c.first_name,' ',c.last_name) LIKE ?
                      OR sc.schedule_code LIKE ?
                      OR jo.job_order_code LIKE ?
+                     OR i.inquiry_code LIKE ?
+                     OR CONCAT(i.first_name,' ',i.last_name) LIKE ?
                      OR sc.description LIKE ?)";
-        array_push($params, $like, $like, $like, $like, $like);
+        array_push($params, $like, $like, $like, $like, $like, $like, $like);
     }
 
     $whereStr = implode(' AND ', $where);
@@ -74,7 +76,7 @@ try {
              LEFT JOIN users c       ON c.id  = COALESCE(sc.client_user_id, jo.client_user_id)
              LEFT JOIN statuses s    ON s.id  = sc.status_id
              LEFT JOIN statuses js   ON js.id = jo.status_id
-             LEFT JOIN inquiries i   ON i.id  = jo.inquiry_id
+             LEFT JOIN inquiries i   ON i.id  = COALESCE(sc.inquiry_id, jo.inquiry_id)
              LEFT JOIN specializations sp ON sp.name = COALESCE(NULLIF(i.reason, ''), jo.description)
              WHERE $whereStr";
 
@@ -87,8 +89,10 @@ try {
                 sc.worker_user_id AS worker_contact_id,
                 COALESCE(sc.client_user_id, jo.client_user_id) AS client_contact_id,
                 TRIM(CONCAT(COALESCE(w.first_name,''),' ',COALESCE(w.last_name,''))) AS worker_name,
-                TRIM(CONCAT(COALESCE(c.first_name,''),' ',COALESCE(c.last_name,''))) AS client_name,
-                c.mobile AS client_mobile,
+                COALESCE(NULLIF(TRIM(CONCAT(COALESCE(c.first_name,''),' ',COALESCE(c.last_name,''))), ''),
+                         TRIM(CONCAT(COALESCE(i.first_name,''),' ',COALESCE(i.last_name,'')))) AS client_name,
+                COALESCE(c.mobile, i.mobile) AS client_mobile,
+                i.inquiry_code,
                 COALESCE(NULLIF(c.address, ''), i.address) AS address,
                 s.label  AS status,
                 jo.job_order_code,

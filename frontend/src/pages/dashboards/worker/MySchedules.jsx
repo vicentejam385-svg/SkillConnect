@@ -259,7 +259,8 @@ export default function MySchedules() {
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <h3 className={`text-[15px] font-semibold text-slate-900 truncate ${ph === 'Cancelled' ? 'line-through text-slate-500' : ''}`}>{typeLabel(v.visit_type)}</h3>
-                          <p className="text-xs text-slate-500 mt-0.5">{v.job_order_code ? `${v.job_order_code}${v.service ? ` · ${v.service}` : ''}` : v.schedule_code}</p>
+                          <p className="text-xs text-slate-500 mt-0.5">{v.job_order_code ? `${v.job_order_code}${v.service ? ` · ${v.service}` : ''}`
+                            : v.inquiry_code ? `${v.inquiry_code}${v.service ? ` · ${v.service}` : ''}` : v.schedule_code}</p>
                         </div>
                         <PhaseBadge name={ph} />
                       </div>
@@ -304,12 +305,13 @@ export default function MySchedules() {
 
       {open && (
         <Modal onClose={() => setOpen(null)} maxW="max-w-lg">
-          <ModalHeader icon={ClipboardCheck} title={typeLabel(open.visit_type)} sub={`${open.schedule_code || ''}${open.job_order_code ? ` · ${open.job_order_code}` : ''}`} onClose={() => setOpen(null)} />
+          <ModalHeader icon={ClipboardCheck} title={typeLabel(open.visit_type)} sub={`${open.schedule_code || ''}${open.job_order_code ? ` · ${open.job_order_code}` : open.inquiry_code ? ` · ${open.inquiry_code}` : ''}`} onClose={() => setOpen(null)} />
           <div className="flex-1 overflow-y-auto px-6 py-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-xl bg-slate-50/80 ring-1 ring-slate-100 p-4">
               <InfoItem icon={Calendar}   label="Date"   value={fmtDate(open.start_time, { weekday: 'long', month: 'long', day: 'numeric' })} />
               <InfoItem icon={Clock}      label="Time"   value={`${fmtTime(open.start_time)} – ${fmtTime(open.end_time)}`} />
-              <InfoItem icon={Briefcase}  label="Job"    value={open.job_order_code ? `${open.job_order_code}${open.service ? ` · ${open.service}` : ''}` : null} />
+              <InfoItem icon={Briefcase}  label={open.job_order_code ? 'Job' : 'Inquiry'} value={open.job_order_code ? `${open.job_order_code}${open.service ? ` · ${open.service}` : ''}`
+                : open.inquiry_code ? `${open.inquiry_code}${open.service ? ` · ${open.service}` : ''}` : null} />
               <InfoItem icon={User}       label="Client" value={open.client_name} />
               <InfoItem icon={Smartphone} label="Client mobile" value={open.client_mobile} />
               <InfoItem icon={MapPin}     label="Address" value={open.address} />
@@ -530,7 +532,7 @@ function CheckInModal({ visit, onClose, onSent }) {
             placeholder="e.g. Measured the roof. 3 leaks near the kitchen."
             className={`${inputCls} h-auto py-2.5 resize-none`} />
         </div>
-        <p className="text-xs text-slate-500">The customer will be asked to confirm that you came.</p>
+        <p className="text-xs text-slate-500">{visit.job_order_id ? 'The customer will be asked to confirm that you came.' : 'Write what you measured or found. The admin uses it for the quotation.'}</p>
         {error && (
           <p className="flex items-center gap-1.5 text-xs text-red-600 bg-red-50 ring-1 ring-red-200 rounded-lg px-3 py-2">
             <AlertCircle size={13} {...ICON} className="flex-shrink-0" /> {error}

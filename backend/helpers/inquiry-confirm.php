@@ -3,8 +3,9 @@
 // When a customer submits an inquiry online:
 //   1. SMS (Semaphore): "We received your inquiry … please check your email."  (no link: PH networks block links)
 //   2. Email (Brevo):   the inquiry details + "Yes, proceed" / "No, cancel" buttons.
-// The buttons open /inquiry-response?t=<private link>. The customer's answer is saved on the inquiry,
-// and the admin still marks it Won or Lost by hand.
+// The buttons open /inquiry-response?t=<private link>.
+//   Yes, proceed -> an ocular visit is booked (helpers/inquiry-flow.php).  No, cancel -> Lost.
+// Both answers are final.
 require_once __DIR__ . '/job-offers.php';        // Brevo email + app URL
 require_once __DIR__ . '/job-order-status.php';  // Manila time
 require_once __DIR__ . '/sms.php';               // Semaphore SMS
@@ -34,10 +35,11 @@ function inquiryFindByToken(PDO $pdo, string $token): ?array
     return $st->fetch(PDO::FETCH_ASSOC) ?: null;
 }
 
-/** 'open' (can answer), 'closed' (already Won or Lost) or 'expired'. */
+/** 'open' (can answer), 'closed' (already answered, Won or Lost) or 'expired'. */
 function inquiryAnswerState(array $inq): string
 {
     if ((int)$inq['status_id'] !== INQ_STATUS_NEW) return 'closed';
+    if (!empty($inq['customer_answer'])) return 'closed';   // "Yes, proceed" and "No, cancel" are final
     if (!empty($inq['respond_expires_at']) && $inq['respond_expires_at'] < jobOrderNow()) return 'expired';
     return 'open';
 }
@@ -96,7 +98,7 @@ function inquiryReceivedEmailHtml(array $inq, string $token): string
         <p style='color:#059669;font-size:11px;line-height:1.5;margin:0;word-break:break-all;font-family:Consolas,Menlo,monospace'>{$no}</p>
       </div>
       <p style='color:#6b7280;font-size:12px;line-height:1.6;margin:16px 0 0;text-align:center'>
-        These buttons and links work for {$days} days. Our team will review your answer and contact you.
+        These buttons and links work for {$days} days. If you proceed, we will schedule an ocular visit and send you the date.
         If you didn't send this inquiry, you can ignore this email.
       </p>
     </div>
@@ -163,7 +165,8 @@ function inquiryNotifyReceived(PDO $pdo, int $inquiryId): array
         }
 
         $pdo->prepare(
-            "UPDATE inquiries SET respond_token_hash = ?, respond_expires_at = ?, sms_status = ?, sms_error = ?, email_status = ?
+            "UPDATE inquiries SET respond_token_hash = ?, respond_expires_at = ?, sms_status = ?, sms_error = ?, email_status = ?,
+                    stage = COALESCE(stage, 'awaiting_reply')
              WHERE id = ?"
         )->execute([
             $result['email'] === 'sent' ? hash('sha256', $token) : null,

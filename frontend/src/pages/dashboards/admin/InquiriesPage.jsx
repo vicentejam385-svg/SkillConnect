@@ -6,8 +6,9 @@ import {
   ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown,
   Mail, Smartphone, MapPin, Copy, Check, Loader2, MessageSquareText,
   Info, MoreHorizontal, ArrowUp, ArrowDown, ArrowUpDown, Send, RefreshCw, CheckCircle, Store, ThumbsUp, Ban, Hourglass, MessageSquare, AlertTriangle,
+  FileText, CalendarCheck, PhoneCall, Upload,
 } from 'lucide-react'
-import { apiGet, apiPost, apiPut } from '../../../utils/api'
+import api, { apiGet, apiPost, apiPut } from '../../../utils/api'
 import { createPortal } from 'react-dom'
 import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
@@ -128,6 +129,42 @@ function AnswerBadge({ inquiry, quietWhenNone = false }) {
   }
   if (quietWhenNone || inquiry.status !== 'New' || inquiry.email_status !== 'sent') return null
   return <span className="inline-flex items-center gap-1 h-5 px-1.5 rounded text-[11px] font-medium ring-1 ring-inset bg-slate-50 text-slate-500 ring-slate-200 whitespace-nowrap"><Hourglass size={11} {...ICON} />No answer yet</span>
+}
+
+// Where an open inquiry is in the flow: first email -> ocular visit -> quotation -> (call) -> Won / Lost
+const STAGE = {
+  awaiting_reply: ['Waiting for reply', 'bg-slate-50 text-slate-600 ring-slate-200', Hourglass],
+  ocular:         ['Ocular visit',      'bg-violet-50 text-violet-700 ring-violet-200', CalendarCheck],
+  quotation:      ['Quotation sent',    'bg-sky-50 text-sky-700 ring-sky-200', FileText],
+  call_requested: ['Call requested',    'bg-amber-50 text-amber-700 ring-amber-200', PhoneCall],
+}
+function StageBadge({ inquiry }) {
+  const st = inquiry.status === 'New' && STAGE[inquiry.stage]
+  if (!st) return null
+  const [label, cls, Icon] = st
+  return <span className={`inline-flex items-center gap-1 h-5 px-1.5 rounded text-[11px] font-medium ring-1 ring-inset whitespace-nowrap ${cls}`}><Icon size={11} {...ICON} />{label}</span>
+}
+const ocularDone = inq => inq.ocular_status === 'Complete' || !!inq.ocular_checked_in
+/* The admin can send (or re-send) the quotation once the ocular visit happened */
+const canQuote = inq => inq.status === 'New' && !!inq.email && ['ocular', 'quotation', 'call_requested'].includes(inq.stage) && ocularDone(inq)
+const fmtSlot = (a, b) => {
+  const s = parsePH(a), e = parsePH(b)
+  if (!s) return null
+  return `${s.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} · ${s.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}${e ? ` – ${e.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : ''}`
+}
+/* What the admin should do next */
+function nextStep(inq) {
+  if (inq.status !== 'New') return null
+  if (inq.stage === 'awaiting_reply' || (!inq.stage && inq.source !== 'walk_in')) return 'Waiting for the client to answer the first email.'
+  if (inq.stage === 'ocular') {
+    if (!inq.ocular_id) return 'Book the ocular visit in Site visits.'
+    if (!inq.ocular_worker) return 'Assign a worker to the ocular visit in Site visits.'
+    if (!ocularDone(inq)) return 'Waiting for the ocular visit. The worker checks in at the site.'
+    return 'Ocular visit done. Send the quotation (PDF).'
+  }
+  if (inq.stage === 'quotation') return 'Waiting for the client to answer the quotation.'
+  if (inq.stage === 'call_requested') return `Call the client${inq.mobile ? ` (${inq.mobile})` : ''}, then send an updated quotation.`
+  return null
 }
 
 const SEND_LABEL = {
@@ -314,7 +351,7 @@ function Chip({ children, onRemove }) {
 
 // ── Inquiry details modal ────────────────────────────────────────
 /* Simple read-only details. Won / Lost are done from the table. */
-function InquiryDetails({ inquiry, onClose, codeOf }) {
+function InquiryDetails({ inquiry, onClose, codeOf, onQuote }) {
   useEscapeAndLock(onClose)
   const created = parseDT(inquiry.created_at)
   const answer = inquiry.source === 'walk_in' ? null
@@ -329,8 +366,13 @@ function InquiryDetails({ inquiry, onClose, codeOf }) {
     ['Email',           inquiry.email],
     ['Project address', inquiry.address],
     ['Received',        `${fmtDate(created)} (${timeAgo(created)})`],
-    ...(answer ? [['Customer answer', answer]] : []),
+    ...(answer ? [['First email', answer]] : []),
+    ...(inquiry.ocular_id ? [['Ocular visit', `${fmtSlot(inquiry.ocular_start, inquiry.ocular_end) || '—'} · ${inquiry.ocular_worker || 'no worker yet'} · ${inquiry.ocular_status === 'Scheduled' ? 'Planned' : inquiry.ocular_status}${inquiry.ocular_checked_in ? ' (checked in)' : ''}`]] : []),
+    ...(inquiry.quote_sent_at ? [['Quotation', `Sent ${fmtDate(parsePH(inquiry.quote_sent_at))}${Number(inquiry.quote_version) > 1 ? ` (version ${inquiry.quote_version})` : ''} · ${
+      { proceed: 'Client accepted', cancel: 'Client declined', call: 'Client requested a call' }[inquiry.quote_answer] || 'No answer yet'}`]] : []),
+    ...(inquiry.job_order_code ? [['Job order', inquiry.job_order_code]] : []),
   ]
+  const next = nextStep(inquiry)
   return createPortal(
     <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
       <div className="sc-fade absolute inset-0 bg-slate-900/30 backdrop-blur-[1px]" onClick={onClose} />
@@ -343,6 +385,11 @@ function InquiryDetails({ inquiry, onClose, codeOf }) {
             <button onClick={onClose} aria-label="Close" className={iconBtn}><X size={18} {...ICON} /></button>
           </div>
         </div>
+        {next && (
+          <p className="mx-5 mt-3 flex items-start gap-2 rounded-lg bg-slate-50 ring-1 ring-slate-200 px-3 py-2.5 text-sm text-slate-700">
+            <Info size={15} {...ICON} className="text-slate-400 flex-shrink-0 mt-0.5" />{next}
+          </p>
+        )}
         <dl className="flex-1 overflow-y-auto custom-scroll px-5 py-2 divide-y divide-slate-100">
           {rows.map(([label, value]) => (
             <div key={label} className="grid grid-cols-[130px_1fr] gap-3 py-2.5 text-sm">
@@ -351,7 +398,13 @@ function InquiryDetails({ inquiry, onClose, codeOf }) {
             </div>
           ))}
         </dl>
-        <div className="px-5 py-3.5 border-t border-slate-100 flex justify-end flex-shrink-0">
+        <div className="px-5 py-3.5 border-t border-slate-100 flex flex-wrap justify-end gap-2 flex-shrink-0">
+          {inquiry.quote_url && (
+            <a href={inquiry.quote_url} target="_blank" rel="noreferrer" className={btnSecondary}><FileText size={15} {...ICON} />View quotation</a>
+          )}
+          {canQuote(inquiry) && onQuote && (
+            <button onClick={() => onQuote(inquiry)} className={btnPrimary}><Send size={15} {...ICON} />{inquiry.quote_sent_at ? 'Send updated quotation' : 'Send quotation'}</button>
+          )}
           <button onClick={onClose} className={btnSecondary}>Close</button>
         </div>
       </div>
@@ -440,7 +493,7 @@ const wonLockReason = inq => cancelledByCustomer(inq) ? 'Cancelled'
 const lostLockReason = inq => needsAnswer(inq) && inq.email_status === 'sent' && !linkExpired(inq) ? 'Awaiting reply' : null
 
 /* Row actions: one "…" button that opens a small menu (drawn on top of everything, so it never hides behind the table) */
-function RowActions({ inq, onView, onWon, onLost, onResend }) {
+function RowActions({ inq, onView, onWon, onLost, onResend, onQuote }) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState(null)
   const btnRef = useRef(null)
@@ -491,10 +544,11 @@ function RowActions({ inq, onView, onWon, onLost, onResend }) {
             <Eye size={15} {...ICON} className="text-slate-400" /> View details
           </button>
           {isOpen(inq) && <>
-            {(!wonLockReason(inq) || !lostLockReason(inq)) && <div className="my-1 h-px bg-slate-100" />}
-            {!wonLockReason(inq) && (
-              <button role="menuitem" onClick={pick(onWon)} className={`${item} text-emerald-700 hover:bg-emerald-50`}>
-                <Trophy size={15} {...ICON} /> Mark as won
+            {/* Won is automatic: the client accepts the quotation from the email */}
+            {(canQuote(inq) || !lostLockReason(inq)) && <div className="my-1 h-px bg-slate-100" />}
+            {canQuote(inq) && (
+              <button role="menuitem" onClick={pick(onQuote)} className={`${item} text-emerald-700 hover:bg-emerald-50`}>
+                <Send size={15} {...ICON} /> {inq.quote_sent_at ? 'Send updated quotation' : 'Send quotation'}
               </button>
             )}
             {!lostLockReason(inq) && (
@@ -502,7 +556,7 @@ function RowActions({ inq, onView, onWon, onLost, onResend }) {
                 <XCircle size={15} {...ICON} /> Mark as lost
               </button>
             )}
-            {needsAnswer(inq) && <>
+            {needsAnswer(inq) && inq.stage !== 'ocular' && <>
               <div className="my-1 h-px bg-slate-100" />
               <button role="menuitem" onClick={pick(onResend)} className={`${item} text-slate-700 hover:bg-slate-50`}>
                 <Send size={15} {...ICON} className="text-slate-400" /> Resend email
@@ -560,6 +614,7 @@ export default function InquiriesPage() {
   const [saving,       setSaving]       = useState(false)
   const [services,     setServices]     = useState(REASONS)
   const [dupWarn,      setDupWarn]      = useState(null)   // possible duplicate found while saving
+  const [quoteFor,     setQuoteFor]     = useState(null)   // inquiry to send the quotation for
 
   const codeOf = useCallback(id => inquiries.find(x => String(x.id) === String(id))?.inquiry_code, [inquiries])
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3500) }
@@ -839,7 +894,7 @@ export default function InquiriesPage() {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-[28px] font-semibold text-slate-900 tracking-tight">Inquiries</h1>
-          <p className="text-sm text-slate-500 mt-1">Project requests from potential clients. Review each one and mark it won or lost.</p>
+          <p className="text-sm text-slate-500 mt-1">Project requests. The client proceeds, we do the ocular visit and send the quotation; it’s won when the client accepts.</p>
         </div>
         <button onClick={() => { setForm(EMPTY_FORM); setShowForm(true) }} className={`${btnPrimary} self-start sm:self-auto`}>
           <Plus size={16} {...ICON} /> New inquiry
@@ -920,6 +975,7 @@ export default function InquiriesPage() {
                       <p className="text-sm font-medium text-slate-900 truncate">{inq.full_name}</p>
                       <p className="text-xs text-slate-600 truncate mt-0.5">{inq.reason || '—'}</p>
                       <p className="text-xs text-slate-400 mt-0.5 truncate">{inq.inquiry_code} · {timeAgo(parseDT(inq.created_at))}</p>
+                      <div className="mt-1"><StageBadge inquiry={inq} /></div>
                     </div>
                     <div className="flex items-center gap-1 flex-shrink-0">
                       <StatusBadge status={inq.status} />
@@ -927,7 +983,8 @@ export default function InquiriesPage() {
                         onView={() => setSelected(inq)}
                         onWon={() => setConfirm({ inq, type: 'won' })}
                         onLost={() => setConfirm({ inq, type: 'lost' })}
-                        onResend={() => resendEmail(inq)} />
+                        onResend={() => resendEmail(inq)}
+                        onQuote={() => setQuoteFor(inq)} />
                     </div>
                   </div>
                 </li>
@@ -956,7 +1013,7 @@ export default function InquiriesPage() {
                               <span className="font-medium text-slate-900 group-hover:text-emerald-700 transition-colors whitespace-nowrap">{inq.full_name}</span>
                               {inq.status === 'New' && <span className="w-1.5 h-1.5 rounded-full bg-sky-500" title="Awaiting review" />}
                             </span>
-                            <span className="flex items-center gap-1.5 text-xs text-slate-500 tabular-nums">{inq.inquiry_code}</span>
+                            <span className="flex items-center gap-1.5 text-xs text-slate-500 tabular-nums">{inq.inquiry_code}<StageBadge inquiry={inq} /></span>
                           </span>
                         </button>
                       </td>
@@ -972,7 +1029,8 @@ export default function InquiriesPage() {
                             onView={() => setSelected(inq)}
                             onWon={() => setConfirm({ inq, type: 'won' })}
                             onLost={() => setConfirm({ inq, type: 'lost' })}
-                            onResend={() => resendEmail(inq)} />
+                            onResend={() => resendEmail(inq)}
+                            onQuote={() => setQuoteFor(inq)} />
                         </div>
                       </td>
                     </tr>
@@ -986,7 +1044,14 @@ export default function InquiriesPage() {
         )}
       </section>
 
-      {selected && <InquiryDetails inquiry={selected} onClose={closeDrawer} codeOf={codeOf} />}
+      {selected && <InquiryDetails inquiry={inquiries.find(x => x.id === selected.id) || selected} onClose={closeDrawer} codeOf={codeOf}
+        onQuote={inq => { setSelected(null); setQuoteFor(inq) }} />}
+
+      {quoteFor && (
+        <QuoteModal inquiry={quoteFor} onClose={() => setQuoteFor(null)}
+          onSent={msg => { setQuoteFor(null); showToast(msg); loadInquiries(true) }}
+          onError={msg => showToast(msg, 'error')} />
+      )}
 
       {dupWarn && (
         <DuplicateWarning dup={dupWarn} busy={saving}
@@ -1158,6 +1223,86 @@ function NewInquiryModal({ form, setForm, setErrors, f, errors = {}, saving, onC
               </button>
             </div>
           </div>
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}
+// ── Send the quotation (PDF) ───────────────────────────────────
+function QuoteModal({ inquiry, onClose, onSent, onError }) {
+  const [file, setFile] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const close = useCallback(() => { if (!busy) onClose() }, [busy, onClose])
+  useEscapeAndLock(close)
+  const again = !!inquiry.quote_sent_at
+
+  const pick = f => {
+    setError('')
+    if (!f) return
+    if (f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) return setError('Choose a PDF file.')
+    if (f.size > 10 * 1024 * 1024) return setError('The file is too big. The limit is 10 MB.')
+    setFile(f)
+  }
+  const send = async () => {
+    if (!file) return setError('Choose the quotation PDF.')
+    setBusy(true); setError('')
+    try {
+      const fd = new FormData()
+      fd.append('inquiry_id', inquiry.id)
+      fd.append('quotation', file)
+      const res = (await api.post('/api/inquiries/quotation.php', fd, { headers: { 'Content-Type': 'multipart/form-data' } })).data
+      if (res?.success === false) throw new Error(res.error)
+      onSent(res?.message || 'Quotation sent.')
+    } catch (e) {
+      const msg = e?.response?.data?.error || e?.message || 'Could not send the quotation.'
+      setError(msg); onError?.(msg)
+    }
+    setBusy(false)
+  }
+
+  return createPortal(
+    <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
+      <div className="sc-fade absolute inset-0 bg-slate-900/20 backdrop-blur-[1px]" onClick={close} />
+      <div role="dialog" aria-modal="true" aria-labelledby="quote-title"
+        className="sc-pop relative w-full max-w-md bg-white rounded-2xl shadow-2xl ring-1 ring-slate-900/5 overflow-hidden">
+        <div className="flex items-start justify-between gap-3 px-6 pt-6 pb-4 border-b border-slate-100">
+          <div className="flex items-start gap-3.5">
+            <span className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0"><FileText size={18} {...ICON} /></span>
+            <div>
+              <h3 id="quote-title" className="text-lg font-semibold text-slate-900">{again ? 'Send updated quotation' : 'Send quotation'}</h3>
+              <p className="text-sm text-slate-500 mt-0.5">{inquiry.inquiry_code} · {inquiry.full_name} · {inquiry.reason}</p>
+            </div>
+          </div>
+          <button onClick={close} aria-label="Close" className={iconBtn}><X size={18} {...ICON} /></button>
+        </div>
+        <div className="px-6 py-5 space-y-4">
+          <label className={`flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-7 text-center cursor-pointer transition-colors
+            ${file ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-slate-50 hover:border-emerald-400'}`}>
+            <input type="file" accept="application/pdf,.pdf" className="sr-only" onChange={e => pick(e.target.files?.[0])} />
+            {file ? (
+              <span className="inline-flex items-center gap-2 text-sm font-medium text-slate-800"><FileText size={16} {...ICON} className="text-emerald-600" />{file.name}</span>
+            ) : (
+              <>
+                <Upload size={22} {...ICON} className="text-slate-400" />
+                <span className="text-sm text-slate-700">Choose the quotation PDF</span>
+                <span className="text-xs text-slate-400">PDF only, up to 10 MB</span>
+              </>
+            )}
+          </label>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            The client gets an email with the PDF attached and an SMS. The email has <span className="font-medium text-slate-700">Yes, proceed</span>,{' '}
+            <span className="font-medium text-slate-700">Request a call</span> and <span className="font-medium text-slate-700">No, cancel</span>.
+            {again && ' The earlier quotation link stops working.'}
+          </p>
+          {error && <p className="flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={13} {...ICON} />{error}</p>}
+        </div>
+        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex justify-end gap-2">
+          <button onClick={close} disabled={busy} className={btnSecondary}>Cancel</button>
+          <button onClick={send} disabled={busy} className={btnPrimary}>
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} {...ICON} />}{busy ? 'Sending…' : 'Send to client'}
+          </button>
         </div>
       </div>
     </div>,

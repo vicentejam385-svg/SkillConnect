@@ -1,7 +1,8 @@
 <?php
 // backend/api/inquiries/list.php
 // Admins see all inquiries; clients only their own.   ?source=online|walk_in to filter.
-// Each inquiry includes customer_answer (proceed / cancel / null), sms_status and email_status.
+// Each inquiry includes customer_answer (proceed / cancel / null), sms_status and email_status,
+// its stage (awaiting_reply / ocular / quotation / call_requested), the ocular visit and the quotation.
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
@@ -16,6 +17,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
 }
 
 $auth = requireAuth();
+const IL_FILE_HOST = 'https://saddlebrown-swan-877763.hostingersite.com';
 
 try {
     $pdo = getDB();
@@ -61,7 +63,13 @@ try {
     }
 
     $whereStr = implode(' AND ', $where);
-    $from     = "FROM inquiries i LEFT JOIN statuses s ON s.id = i.status_id WHERE $whereStr";
+    $from     = "FROM inquiries i LEFT JOIN statuses s ON s.id = i.status_id
+                 -- the latest ocular visit of the inquiry that isn't cancelled
+                 LEFT JOIN schedules ov ON ov.id = (SELECT MAX(x.id) FROM schedules x
+                                                    WHERE x.inquiry_id = i.id AND x.visit_type = 'ocular' AND x.status_id <> 15)
+                 LEFT JOIN statuses os ON os.id = ov.status_id
+                 LEFT JOIN users ow ON ow.id = ov.worker_user_id
+                 WHERE $whereStr";
 
     $countStmt = $pdo->prepare("SELECT COUNT(*) $from");
     $countStmt->execute($params);
@@ -73,7 +81,10 @@ try {
                 i.user_id AS contact_id,
                 CONCAT(i.first_name,' ',i.last_name) AS full_name,
                 s.label AS status,
-                (SELECT jo.job_order_code FROM job_orders jo WHERE jo.inquiry_id = i.id LIMIT 1) AS job_order_code
+                (SELECT jo.job_order_code FROM job_orders jo WHERE jo.inquiry_id = i.id LIMIT 1) AS job_order_code,
+                ov.id AS ocular_id, ov.schedule_code AS ocular_code, ov.start_time AS ocular_start, ov.end_time AS ocular_end,
+                os.label AS ocular_status, (ov.checkin_at IS NOT NULL) AS ocular_checked_in,
+                NULLIF(TRIM(CONCAT(COALESCE(ow.first_name,''),' ',COALESCE(ow.last_name,''))), '') AS ocular_worker
          $from
          ORDER BY i.id DESC LIMIT $perPage OFFSET $offset"
     );
@@ -81,7 +92,9 @@ try {
 
     $rows = $dataStmt->fetchAll(PDO::FETCH_ASSOC);
     foreach ($rows as &$r) {
-        unset($r['respond_token_hash']);            // the private link never leaves the server
+        unset($r['respond_token_hash'], $r['quote_token_hash']);   // the private links never leave the server
+        $r['quote_url'] = $r['quote_path'] ? IL_FILE_HOST . '/' . ltrim($r['quote_path'], '/') : null;
+        $r['ocular_checked_in'] = (bool)$r['ocular_checked_in'];
         if (!isAdminUser($auth)) unset($r['sms_error']);
     }
     unset($r);
