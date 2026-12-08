@@ -15,6 +15,7 @@ function licenseAiConfig(): array {
         'block_name_mismatch'    => (bool)($cfg['block_name_mismatch'] ?? true),
         'block_details_mismatch' => (bool)($cfg['block_details_mismatch'] ?? false),
         'block_expired'          => (bool)($cfg['block_expired'] ?? true),
+        'block_no_expiry'        => (bool)($cfg['block_no_expiry'] ?? true),
         'allow_if_ai_down'       => (bool)($cfg['allow_if_ai_down'] ?? true),
     ];
 }
@@ -72,13 +73,15 @@ Driver's License, PhilSys National ID, UMID, PRC ID, Passport, Postal ID, TESDA 
    Do NOT judge whether the ID is fake or forged; only whether it is an ID document.
 2. Read the holder's details exactly as printed. Philippine IDs often print names as "LAST, FIRST MIDDLE".
 3. Find the EXPIRY date ("Expiration Date", "Valid Until", "Valid Thru", "Expiry"), not the issue or birth date.
-4. Never include ID numbers, license numbers, or addresses.
+4. Read every other detail printed on the card. Leave a field empty if it is not on the card. Do not guess.
 
 Return ONLY this JSON:
 {
   "is_id_document": true,
   "not_id_reason": "",
-  "document_type": "",
+  "document_type": "e.g. Driver's License, PRC ID, UMID",
+  "issuing_agency": "e.g. Land Transportation Office",
+  "id_number": "",
   "readable": true,
   "full_name": "",
   "first_name": "",
@@ -87,8 +90,12 @@ Return ONLY this JSON:
   "suffix": "",
   "birthdate": "YYYY-MM-DD or empty",
   "sex": "male, female, or empty",
+  "nationality": "",
+  "address": "",
+  "issue_date": "YYYY-MM-DD or empty",
   "expiry_date": "YYYY-MM-DD or empty",
-  "has_no_expiry": false
+  "has_no_expiry": false,
+  "other_details": "other printed details in one short line (restrictions, DL codes, blood type, height, weight, profession, conditions); empty if none"
 }
 TXT;
 
@@ -193,11 +200,19 @@ function verifyLicense(string $base64, string $mime, ?array $user, string $enter
     $result['document_type'] = (string)($d['document_type'] ?? '');
     $readName = trim((string)($d['full_name'] ?? ''));
     if ($readName === '') $readName = trim(implode(' ', array_filter([$d['first_name'] ?? '', $d['middle_name'] ?? '', $d['last_name'] ?? '', $d['suffix'] ?? ''])));
+    $txt = fn($k) => mb_substr(trim((string)($d[$k] ?? '')), 0, 255);
     $result['read'] = [
-        'name'        => $readName,
-        'birthdate'   => laDate($d['birthdate'] ?? ''),
-        'sex'         => laSex($d['sex'] ?? ''),
-        'expiry_date' => laDate($d['expiry_date'] ?? ''),
+        'name'           => $readName,
+        'birthdate'      => laDate($d['birthdate'] ?? ''),
+        'sex'            => laSex($d['sex'] ?? ''),
+        'nationality'    => $txt('nationality'),
+        'address'        => $txt('address'),
+        'document_type'  => $txt('document_type'),
+        'issuing_agency' => $txt('issuing_agency'),
+        'id_number'      => $txt('id_number'),
+        'issue_date'     => laDate($d['issue_date'] ?? ''),
+        'expiry_date'    => laDate($d['expiry_date'] ?? ''),
+        'other_details'  => mb_substr(trim((string)($d['other_details'] ?? '')), 0, 500),
     ];
 
     $blocked  = false;
@@ -271,32 +286,33 @@ function verifyLicense(string $base64, string $mime, ?array $user, string $enter
             }
         }
 
-        // 5. Expiry
+        // 5. Expiry — only the date printed on the card counts (users can't type their own)
         $today    = laToday();
         $aiExpiry = $result['read']['expiry_date'];
         $entered  = laDate($enteredExpiry);
-        $useDate  = $aiExpiry !== '' ? $aiExpiry : $entered;
 
-        if (!empty($d['has_no_expiry']) && $aiExpiry === '') {
-            $result['checks']['expiry'] = 'no_expiry';
-        } elseif ($useDate === '') {
-            $result['checks']['expiry'] = 'not_found';
-            $problems[] = 'No expiry date was found on the ID.';
-            $review = true;
+        if ($aiExpiry === '') {
+            $noExpiry = !empty($d['has_no_expiry']);
+            $result['checks']['expiry'] = $noExpiry ? 'no_expiry' : 'not_found';
+            $problems[] = $noExpiry
+                ? 'This ID has no expiry date. Upload a license that has an expiry date.'
+                : 'No expiry date could be read from the ID. Upload a clearer photo.';
+            $blocked = $blocked || $cfg['block_no_expiry'];
+            $review  = true;
         } else {
-            $days = (int)(new DateTime($today))->diff(new DateTime($useDate))->format('%r%a');
+            $days = (int)(new DateTime($today))->diff(new DateTime($aiExpiry))->format('%r%a');
             $result['days_left'] = $days;
             if ($days < 0) {
                 $result['checks']['expiry'] = 'expired';
-                $problems[] = 'The license expired on ' . $useDate . '.';
+                $problems[] = 'The license expired on ' . $aiExpiry . '.';
                 $blocked = $blocked || $cfg['block_expired'];
                 $review  = true;
             } else {
                 $result['checks']['expiry'] = 'valid';
                 if ($days <= 30) $problems[] = "The license expires in $days day(s).";
             }
-            if ($aiExpiry !== '' && $entered !== '' && $aiExpiry !== $entered) {
-                $problems[] = "The expiry date entered ($entered) differs from the ID ($aiExpiry).";
+            if ($entered !== '' && $aiExpiry !== $entered) {
+                $problems[] = "The expiry date on record ($entered) differs from the ID ($aiExpiry).";
                 $review = true;
             }
         }
