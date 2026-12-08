@@ -65,21 +65,27 @@ function laSex(?string $s): string {
 // ── Gemini call ────────────────────────────────────────────────
 function geminiReadLicense(string $base64, string $mime, array $cfg): array {
     $prompt = <<<TXT
-You are checking a file uploaded as a worker's license or government ID (it may be Philippine:
-Driver's License, PhilSys National ID, UMID, PRC ID, Passport, Postal ID, TESDA certificate, etc.).
+You are checking a file uploaded by a construction / skilled worker as proof of a license or credential.
+ACCEPTED documents (mostly Philippine), as a card, paper certificate, photo or scan:
+- Driver's License (LTO), including Student Permit
+- PRC Professional ID / license (engineers, architects, master plumbers, electricians, etc.)
+- TESDA National Certificate (NC I, NC II, NC III, NC IV) or Certificate of Competency (COC)
+- Other trade / skills / safety licenses or certificates (e.g. welding, electrical, BOSH/COSH, crane or heavy equipment operator)
+- Government-issued IDs (UMID, Passport, Postal ID, PhilSys National ID, etc.)
 
-1. Decide if this is actually an ID card / license / official ID document (photo or scan).
-   Say false for random photos, selfies, screenshots of plain text, blank pages, memes, receipts, etc.
-   Do NOT judge whether the ID is fake or forged; only whether it is an ID document.
+1. Decide if this is actually one of these documents. Set "is_id_document" to true for any of them.
+   Say false for random photos, selfies, screenshots of plain text, blank pages, memes, receipts, school work, etc.
+   Do NOT judge whether the document is fake or forged; only whether it is such a document.
 2. Read the holder's details exactly as printed. Philippine IDs often print names as "LAST, FIRST MIDDLE".
-3. Find the EXPIRY date ("Expiration Date", "Valid Until", "Valid Thru", "Expiry"), not the issue or birth date.
+3. Find the EXPIRY date ("Expiration Date", "Valid Until", "Valid Thru", "Validity", "Expiry"), not the issue or birth date.
+   For a certificate that only says "valid for N years from <date>", compute the expiry date.
 4. Read every other detail printed on the card. Leave a field empty if it is not on the card. Do not guess.
 
 Return ONLY this JSON:
 {
   "is_id_document": true,
   "not_id_reason": "",
-  "document_type": "e.g. Driver's License, PRC ID, UMID",
+  "document_type": "e.g. Driver's License, PRC ID - Electronics Engineer, TESDA NC II - Electrical Installation",
   "issuing_agency": "e.g. Land Transportation Office",
   "id_number": "",
   "readable": true,
@@ -223,7 +229,7 @@ function verifyLicense(string $base64, string $mime, ?array $user, string $enter
     if (!$isId) {
         $result['checks']['document'] = 'not_id';
         $reason = trim((string)($d['not_id_reason'] ?? ''));
-        $problems[] = 'The file does not look like a license or ID' . ($reason ? " ($reason)" : '') . '.';
+        $problems[] = 'The file does not look like a license, certificate or ID' . ($reason ? " ($reason)" : '') . '.';
         $blocked = $blocked || $cfg['block_not_id'];
         $review  = true;
     } else {
@@ -295,7 +301,7 @@ function verifyLicense(string $base64, string $mime, ?array $user, string $enter
             $noExpiry = !empty($d['has_no_expiry']);
             $result['checks']['expiry'] = $noExpiry ? 'no_expiry' : 'not_found';
             $problems[] = $noExpiry
-                ? 'This ID has no expiry date. Upload a license that has an expiry date.'
+                ? 'This document has no expiry date. Upload a license or certificate that has one.'
                 : 'No expiry date could be read from the ID. Upload a clearer photo.';
             $blocked = $blocked || $cfg['block_no_expiry'];
             $review  = true;
