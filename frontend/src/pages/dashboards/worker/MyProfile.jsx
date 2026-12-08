@@ -458,9 +458,10 @@ export default function MyProfile() {
       const v = data.verification
       if (v && v.status !== 'unavailable') setLicCheck(v)
 
-      if (data.success && data.expiry_date) {
-        setLicForm(p => ({ ...p, expiry_date: data.expiry_date }))
-        if (v?.blocked)                   showToast('This license can’t be accepted. See the details below.', 'error')
+      if (data.success && (data.expiry_date || data.is_perk)) {
+        setLicForm(p => ({ ...p, expiry_date: data.expiry_date || '' }))
+        if (v?.blocked)                   showToast('This document can’t be accepted. See the details below.', 'error')
+        else if (data.is_perk)             showToast('Certificate checked. It has no expiry, so it will be saved as a perk.')
         else if (v?.status === 'verified') showToast('License checked. Details match your profile.')
         else                               showToast('Expiry date read. Please check the notes below.')
       } else if (v?.checks?.document === 'not_id') {
@@ -491,7 +492,7 @@ export default function MyProfile() {
     if (aiScanning)                    { showToast('Please wait, your license is still being checked.', 'error'); return }
     if (!licCheck)                     { showToast('Your license hasn’t been checked yet. Tap “Check again”.', 'error'); return }
     if (licCheck.blocked)              { showToast('This file can’t be uploaded. Please upload your own valid license.', 'error'); return }
-    if (!licForm.expiry_date)          { showToast('No expiry date was read from your license. Upload a clearer photo.', 'error'); return }
+    if (!licForm.expiry_date && !licCheck.is_perk) { showToast('No expiry date was read from your license. Upload a clearer photo.', 'error'); return }
     setLicSaving(true)
     try {
       const formData = new FormData()
@@ -509,7 +510,8 @@ export default function MyProfile() {
         throw new Error(data.error)
       }
       const st = data.verification?.status
-      showToast(st === 'verified' ? 'License uploaded and verified' : st === 'review' ? 'License uploaded. An admin will review it.' : 'License uploaded')
+      showToast(data.verification?.is_perk ? 'Certificate added to your perks'
+        : st === 'verified' ? 'License uploaded and verified' : st === 'review' ? 'License uploaded. An admin will review it.' : 'License uploaded')
       setLicCheck(null)
       window.dispatchEvent(new Event('sc-setup-changed'))   // update the first-time setup checklist
       setLicForm({ document_name: '', expiry_date: '' })
@@ -548,7 +550,8 @@ export default function MyProfile() {
   const status   = account?.status || profile?.status || 'Active'
   const joined   = parseUTC(account?.created_at || profile?.created_at)
   const lastIn   = parsePH(account?.last_login_at)
-  const latest   = licenses.reduce((a, l) => (!a || String(l.expiry_date) > String(a.expiry_date) ? l : a), null)
+  const latest   = licenses.filter(l => l.expiry_date).reduce((a, l) => (!a || String(l.expiry_date) > String(a.expiry_date) ? l : a), null)
+  const perkCount = licenses.filter(l => !l.expiry_date).length
   const licState = latest ? expiryInfo(latest.expiry_date) : null
 
   const p = pwForm.new_password
@@ -924,13 +927,15 @@ export default function MyProfile() {
                   <p className={labelClass}>Expiry date</p>
                   <div className={`${inputClass} flex items-center justify-between bg-slate-100/70 cursor-default`}>
                     <span className={licForm.expiry_date ? 'text-slate-800 font-medium' : 'text-slate-400'}>
-                      {licForm.expiry_date ? fmtDate(licForm.expiry_date) : aiScanning ? 'Reading from your license…' : 'Read automatically from your license'}
+                      {licForm.expiry_date ? fmtDate(licForm.expiry_date)
+                        : licCheck?.is_perk ? 'No expiry, will be saved as a perk'
+                        : aiScanning ? 'Reading from your license…' : 'Read automatically from your license'}
                     </span>
                     <Lock size={13} {...ICON} className="text-slate-400" />
                   </div>
                 </div>
 
-                <button onClick={handleLicenseUpload} disabled={licSaving || aiScanning || !licFile || !licCheck || licCheck.blocked || !licForm.expiry_date} className={`${btnPrimary} w-full`}>
+                <button onClick={handleLicenseUpload} disabled={licSaving || aiScanning || !licFile || !licCheck || licCheck.blocked || (!licForm.expiry_date && !licCheck.is_perk)} className={`${btnPrimary} w-full`}>
                   {licSaving ? <RefreshCw size={15} {...ICON} className="animate-spin" /> : <Upload size={15} {...ICON} />}
                   {licSaving ? 'Uploading…' : 'Upload license'}
                 </button>
@@ -939,7 +944,7 @@ export default function MyProfile() {
           </div>
 
           <div className="lg:col-span-3">
-            <Card icon={BadgeCheck} title="Licenses on file" sub={`${licenses.length} document${licenses.length === 1 ? '' : 's'}`} delay={120}>
+            <Card icon={BadgeCheck} title="Licenses on file" sub={`${licenses.length} document${licenses.length === 1 ? '' : 's'}${perkCount ? ` · ${perkCount} perk${perkCount === 1 ? '' : 's'}` : ''}`} delay={120}>
               <div className="p-5 sm:p-6">
                 {licenses.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center">
@@ -966,10 +971,18 @@ export default function MyProfile() {
                                   {(v?.read?.document_type || v?.document_type) && <span className="ml-1.5 text-[11px] font-normal text-slate-400">{lic.document_name}</span>}
                                 </p>
                                 <div className="flex items-center flex-wrap gap-x-2 gap-y-1 mt-1">
-                                  <span className="text-[11px] text-slate-500">Expires {fmtDate(lic.expiry_date)}</span>
-                                  <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full ring-1 ring-inset text-[10px] font-medium ${ex.cls}`}>
-                                    <span className={`w-1 h-1 rounded-full ${ex.dot}`} />{ex.label}
-                                  </span>
+                                  {lic.expiry_date ? (
+                                    <>
+                                      <span className="text-[11px] text-slate-500">Expires {fmtDate(lic.expiry_date)}</span>
+                                      <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full ring-1 ring-inset text-[10px] font-medium ${ex.cls}`}>
+                                        <span className={`w-1 h-1 rounded-full ${ex.dot}`} />{ex.label}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full ring-1 ring-inset text-[10px] font-medium bg-violet-50 text-violet-700 ring-violet-200">
+                                      <Sparkles size={10} {...ICON} />Perk · no expiry
+                                    </span>
+                                  )}
                                   {v && <AiBadge status={v.status} />}
                                 </div>
                               </div>

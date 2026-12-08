@@ -19,6 +19,8 @@ function licenseAiConfig(): array {
         'allow_if_ai_down'       => (bool)($cfg['allow_if_ai_down'] ?? true),
         // Only these kinds of documents can be uploaded
         'accepted_categories'    => $cfg['accepted_categories'] ?? ['professional_license', 'trade_certificate'],
+        // Documents with no expiry date (e.g. training certificates) are saved as "perks"
+        'allow_perks'            => (bool)($cfg['allow_perks'] ?? true),
     ];
 }
 
@@ -75,8 +77,8 @@ It may be a card, a paper certificate, a photo or a scan.
    Do NOT judge whether the document is fake or forged; only whether it is such a document.
    Then set "category" to exactly one of:
    - "professional_license": PRC Professional ID / license (engineers, architects, master plumbers, electricians, etc.)
-   - "trade_certificate": TESDA National Certificate (NC I-IV), Certificate of Competency (COC), or another trade,
-     skills or safety license/certificate (welding, electrical, BOSH/COSH, crane or heavy equipment operator, etc.)
+   - "trade_certificate": TESDA National Certificate (NC I-IV), Certificate of Competency (COC), Certificate of Training,
+     or another trade, skills or safety license/certificate (welding, electrical, BOSH/COSH, crane or heavy equipment operator, etc.)
    - "drivers_license": LTO Driver's License or Student Permit
    - "government_id": any other general ID (UMID, Passport, PhilSys National ID, Postal ID, voter's ID, company or school ID)
    - "other": a document that is none of the above
@@ -84,6 +86,8 @@ It may be a card, a paper certificate, a photo or a scan.
 2. Read the holder's details exactly as printed. Philippine IDs often print names as "LAST, FIRST MIDDLE".
 3. Find the EXPIRY date ("Expiration Date", "Valid Until", "Valid Thru", "Validity", "Expiry"), not the issue or birth date.
    For a certificate that only says "valid for N years from <date>", compute the expiry date.
+   If NO expiry or validity date is printed (common for training certificates), leave "expiry_date" empty
+   and set "has_no_expiry" to true. Never use the issue, training or "given this" date as the expiry date.
 4. Read every other detail printed on the card. Leave a field empty if it is not on the card. Do not guess.
 
 Return ONLY this JSON:
@@ -186,6 +190,7 @@ function verifyLicense(string $base64, string $mime, ?array $user, string $enter
                           'sex' => 'not_checked', 'expiry' => 'not_checked'],
         'read'        => ['name' => '', 'birthdate' => '', 'sex' => '', 'expiry_date' => ''],
         'days_left'   => null,
+        'is_perk'     => false,   // true = no expiry date; saved as a perk / extra credential
     ];
 
     if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], true)) {
@@ -313,8 +318,12 @@ function verifyLicense(string $base64, string $mime, ?array $user, string $enter
         $aiExpiry = $result['read']['expiry_date'];
         $entered  = laDate($enteredExpiry);
 
-        if ($aiExpiry === '') {
-            $noExpiry = !empty($d['has_no_expiry']);
+        $noExpiry = !empty($d['has_no_expiry']) || $category === 'trade_certificate';
+        if ($aiExpiry === '' && $noExpiry && $cfg['allow_perks']) {
+            // e.g. Certificate of Training: accepted, saved without an expiry date as a perk
+            $result['checks']['expiry'] = 'no_expiry';
+            $result['is_perk'] = true;
+        } elseif ($aiExpiry === '') {
             $result['checks']['expiry'] = $noExpiry ? 'no_expiry' : 'not_found';
             $problems[] = $noExpiry
                 ? 'This document has no expiry date. Upload a license or certificate that has one.'
@@ -343,7 +352,8 @@ function verifyLicense(string $base64, string $mime, ?array $user, string $enter
     $result['problems'] = $problems;
     $result['blocked']  = $blocked;
     $result['status']   = $blocked ? 'rejected' : ($review ? 'review' : 'verified');
-    $result['message']  = $problems ? implode(' ', $problems) : 'License looks valid and matches the user.';
+    $result['message']  = $problems ? implode(' ', $problems)
+        : ($result['is_perk'] ? 'Accepted as a perk (this document has no expiry date).' : 'License looks valid and matches the user.');
     return $result;
 }
 

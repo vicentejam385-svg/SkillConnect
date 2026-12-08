@@ -36,9 +36,9 @@ if ($isMultipart) {
 
 if ($role === 'worker') $userId = (int)$auth['sub'];
 
-if (!$userId || !$expiryDate) {
+if (!$userId) {
     http_response_code(422);
-    echo json_encode(['success' => false, 'error' => 'user_id and expiry_date are required.']);
+    echo json_encode(['success' => false, 'error' => 'user_id is required.']);
     exit;
 }
 
@@ -128,6 +128,7 @@ try {
     }
     // Use the expiry date printed on the card when the AI could read it
     if ($verification['read']['expiry_date'] !== '') $expiryDate = $verification['read']['expiry_date'];
+    if (!empty($verification['is_perk']) || $expiryDate === '') $expiryDate = null;   // no expiry = perk
 
     $pdo->prepare("INSERT INTO licenses (user_id, document_name, file_path, expiry_date, ai_scan_result) VALUES (?, ?, ?, ?, ?)")
         ->execute([$userId, $documentName, $filePath, $expiryDate, json_encode($verification)]);
@@ -145,7 +146,7 @@ try {
     auditLog(array_merge(auditActor($auth), [
         'action'         => 'CREATE',
         'module'         => 'Licenses',
-        'description'    => 'Uploaded license ' . $documentName . ' for ' . $owner['type'] . ' "' . $ownerName . '" (expires ' . $expiryDate . ')',
+        'description'    => 'Uploaded license ' . $documentName . ' for ' . $owner['type'] . ' "' . $ownerName . '" (' . ($expiryDate ? 'expires ' . $expiryDate : 'no expiry, perk') . ')',
         'target_user_id' => $userId,
         'target_type'    => 'licenses',
         'target_id'      => $licenseId,

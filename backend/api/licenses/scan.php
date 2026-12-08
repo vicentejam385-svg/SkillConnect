@@ -72,13 +72,14 @@ if ($v['checks']['document'] === 'not_id') {
     echo json_encode(['success' => false, 'error' => $v['message'], 'verification' => $v]);
     exit;
 }
-if ($v['read']['expiry_date'] === '') {
+if ($v['read']['expiry_date'] === '' && empty($v['is_perk'])) {
     echo json_encode(['success' => false, 'error' => 'No expiry date found in the image. ' . $v['message'], 'verification' => $v]);
     exit;
 }
 
 echo json_encode([
     'success'      => true,
-    'expiry_date'  => $v['read']['expiry_date'],   // same field as before, so the form still auto-fills
+    'expiry_date'  => $v['read']['expiry_date'],   // '' for a perk (no expiry)
+    'is_perk'      => !empty($v['is_perk']),
     'verification' => $v,
 ]);

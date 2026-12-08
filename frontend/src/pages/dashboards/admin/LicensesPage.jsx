@@ -105,7 +105,7 @@ const STATE = {
   valid:    { label: 'Valid',         cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200', icon: ShieldCheck, text: 'text-slate-700' },
   expiring: { label: 'Expiring soon', cls: 'bg-amber-50 text-amber-700 ring-amber-200',       icon: ShieldAlert, text: 'text-amber-700' },
   expired:  { label: 'Expired',       cls: 'bg-red-50 text-red-700 ring-red-200',             icon: ShieldX,     text: 'text-red-600' },
-  none:     { label: 'No expiry',     cls: 'bg-slate-50 text-slate-600 ring-slate-200',       icon: Shield,      text: 'text-slate-400' },
+  none:     { label: 'Perk · no expiry', cls: 'bg-violet-50 text-violet-700 ring-violet-200', icon: Sparkles,    text: 'text-violet-600' },
 }
 
 const fmtDate = s => { if (!s) return '—'; const d = new Date(String(s).slice(0, 10) + 'T00:00'); return isNaN(d) ? s : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) }
@@ -518,7 +518,7 @@ export default function LicensesPage() {
   const onSort = key => setSort(s => ({ key, dir: s.key === key && s.dir === 'asc' ? 'desc' : 'asc' }))
   const hasFilters = search || filterStatus || filterDoc
   const clearFilters = () => { setSearch(''); setFilterStatus(''); setFilterDoc('') }
-  const statusLabel = { valid: 'Valid', expiring: 'Expiring soon', expired: 'Expired', none: 'No expiry' }
+  const statusLabel = { valid: 'Valid', expiring: 'Expiring soon', expired: 'Expired', none: 'Perks' }
 
   const closeViewer = useCallback(() => { viewingId.current = null; setViewFile(null) }, [])
 
@@ -555,6 +555,7 @@ export default function LicensesPage() {
               { value: 'valid',    label: 'Valid',         count: counts.valid,    dot: 'bg-emerald-500' },
               { value: 'expiring', label: 'Expiring soon', count: counts.expiring, dot: 'bg-amber-400' },
               { value: 'expired',  label: 'Expired',       count: counts.expired,  dot: 'bg-red-500' },
+              { value: 'none',     label: 'Perks',         count: counts.none,     dot: 'bg-violet-500' },
             ]}
           />
           <div className="flex flex-1 items-center gap-2 sm:justify-end">
