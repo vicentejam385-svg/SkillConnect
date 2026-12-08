@@ -28,13 +28,37 @@ async function loadLicenseFile(path) {
 }
 
 // Each license FILE is scanned only once: the result is saved with the file it came from
-const SCANNABLE = ['image/jpeg', 'image/png', 'image/webp']
+const SCANNABLE = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+
+// Gemini check result saved in ai_scan_result (null for old Groq scans / never checked)
+function aiOf(l) {
+  if (!l?.ai_scan_result) return null
+  try {
+    const r = typeof l.ai_scan_result === 'string' ? JSON.parse(l.ai_scan_result) : l.ai_scan_result
+    return r && r.status ? r : null
+  } catch { return null }
+}
+// Old Groq scans count as "not scanned", so they get checked once with Gemini
 function scannedAlready(l) {
-  if (!l?.ai_scan_result) return false
-  let r = null
-  try { r = typeof l.ai_scan_result === 'string' ? JSON.parse(l.ai_scan_result) : l.ai_scan_result } catch { return false }
-  if (!r) return false
-  return r.file_path ? r.file_path === l.file_path : !!r.expiry_date   // older scans didn't save the file name
+  const r = aiOf(l)
+  if (!r || r.status === 'unavailable') return false
+  return r.file_path ? r.file_path === l.file_path : true
+}
+
+const AI_STATE = {
+  verified:    { label: 'AI verified', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200', icon: ShieldCheck },
+  review:      { label: 'For review',  cls: 'bg-amber-50 text-amber-700 ring-amber-200',       icon: ShieldAlert },
+  rejected:    { label: 'Rejected',    cls: 'bg-red-50 text-red-700 ring-red-200',             icon: ShieldX },
+  unavailable: { label: 'Not checked', cls: 'bg-slate-50 text-slate-600 ring-slate-200',       icon: Shield },
+}
+function AiBadge({ status }) {
+  const a = AI_STATE[status]
+  if (!a) return null
+  return (
+    <span title="Gemini license check" className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md ring-1 ring-inset text-xs font-medium whitespace-nowrap ${a.cls}`}>
+      <a.icon size={12} {...ICON} />{a.label}
+    </span>
+  )
 }
 
 // ── Local styles ───────────────────────────────────────────────
@@ -280,13 +304,13 @@ function ScanBar({ scan, onRetry }) {
   if (scan.state === 'scanning') return (
     <div className={`${box} border-violet-100 bg-violet-50/60 text-violet-800`}>
       <Loader2 size={16} className="animate-spin flex-shrink-0" />
-      <span>Scanning the license for the expiry date…</span>
+      <span>Checking the license with AI (ID, name and expiry date)…</span>
     </div>
   )
   if (scan.state === 'unsupported') return (
     <div className={`${box} border-slate-100 bg-slate-50 text-slate-600`}>
       <FileText size={16} {...ICON} className="text-slate-400 flex-shrink-0" />
-      <span>Only photos (JPG, PNG, WEBP) can be scanned. Check the expiry date on this file yourself.</span>
+      <span>Only JPG, PNG, WEBP or PDF files can be checked. Check this file yourself.</span>
     </div>
   )
   if (scan.state === 'failed') return (
@@ -297,14 +321,36 @@ function ScanBar({ scan, onRetry }) {
     </div>
   )
   const st = scan.expiry ? (isExpired(scan.expiry) ? 'expired' : isExpiringSoon(scan.expiry) ? 'expiring' : 'valid') : 'none'
+  const v = scan.v
   return (
-    <div className={`${box} border-slate-100 bg-white`}>
-      <span className="w-8 h-8 rounded-lg bg-violet-50 ring-1 ring-violet-100 text-violet-600 flex items-center justify-center flex-shrink-0"><Sparkles size={15} {...ICON} /></span>
-      <div className="flex-1 min-w-0">
-        <p className="text-slate-900"><span className="text-slate-500">Expiry date:</span> <span className="font-semibold">{fmtDate(scan.expiry)}</span> {scan.expiry && <span className="text-slate-500">· {relExpiry(scan.expiry)}</span>}</p>
-        <p className="text-xs text-slate-500">{scan.fresh ? 'Read from the license just now and saved.' : 'Read from this license file earlier.'}</p>
+    <div className="border-b border-slate-100 bg-white">
+      <div className="flex items-center gap-3 px-5 py-3 text-sm">
+        <span className="w-8 h-8 rounded-lg bg-violet-50 ring-1 ring-violet-100 text-violet-600 flex items-center justify-center flex-shrink-0"><Sparkles size={15} {...ICON} /></span>
+        <div className="flex-1 min-w-0">
+          <p className="text-slate-900"><span className="text-slate-500">Expiry date:</span> <span className="font-semibold">{fmtDate(scan.expiry)}</span> {scan.expiry && <span className="text-slate-500">· {relExpiry(scan.expiry)}</span>}</p>
+          <p className="text-xs text-slate-500">
+            {scan.fresh ? 'Checked just now and saved.' : 'Checked earlier.'}{' '}
+            <button onClick={onRetry} className="font-medium text-violet-700 underline underline-offset-2 hover:no-underline">Check again</button>
+          </p>
+        </div>
+        <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5">
+          <StateBadge state={st} />
+          {v && <AiBadge status={v.status} />}
+        </div>
       </div>
-      <StateBadge state={st} />
+      {v && (
+        <div className="px-5 pb-3 text-xs text-slate-600 space-y-1">
+          <p>
+            <span className="text-slate-500">Name on ID:</span> <span className="font-medium text-slate-800">{v.read?.name || '—'}</span>
+            {v.document_type && <span className="text-slate-500"> · {v.document_type}</span>}
+          </p>
+          {v.problems?.length > 0 && (
+            <ul className="list-disc pl-4 space-y-0.5 text-amber-800">
+              {v.problems.map((p, i) => <li key={i}>{p}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -399,7 +445,7 @@ export default function LicensesPage() {
     const canScan = SCANNABLE.includes(file.type)
     const done = scannedAlready(l)
     setViewFile({ ...file, name: l.document_name, worker, license: l,
-      scan: done ? { state: 'done', expiry: l.expiry_date } : canScan ? { state: 'scanning' } : { state: 'unsupported' } })
+      scan: done ? { state: 'done', expiry: l.expiry_date, v: aiOf(l) } : canScan ? { state: 'scanning' } : { state: 'unsupported' } })
     if (!done && canScan) runScan(l, file.base64, file.type)
   }
 
@@ -407,28 +453,33 @@ export default function LicensesPage() {
     const setScan = scan => setViewFile(v => (v && viewingId.current === license.id ? { ...v, scan } : v))
     setScan({ state: 'scanning' })
     try {
-      const token = JSON.parse(localStorage.getItem('sc_user'))?.token
-      const scanResp = await fetch(`${API}/licenses/scan.php`, {
+      const scanResp = await authFetch(`${API}/licenses/scan.php`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ image: base64, mime_type: mime || 'image/jpeg' }),
-      })
-      const scanData = await scanResp.json()
-      if (!scanData.success) throw new Error(scanData.error || 'Scan failed')
-
-      await fetch(`${API}/licenses/update.php`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({
-          id: license.id,
-          ai_scan_result: JSON.stringify({ expiry_date: scanData.expiry_date, file_path: license.file_path, scanned_at: new Date().toISOString() }),
-          expiry_date: scanData.expiry_date || license.expiry_date,
+          image: base64,
+          mime_type: mime || 'image/jpeg',
+          user_id: license.user_id ?? license.contact_id,   // compare the ID with this worker's record
+          expiry_date: license.expiry_date,
         }),
       })
-      setScan({ state: 'done', expiry: scanData.expiry_date, fresh: true })
-      load()
+      const scanData = await scanResp.json()
+      const v = scanData.verification
+      // Rejected / no expiry still has a result worth saving; only "unavailable" is a real failure
+      if (!v || v.status === 'unavailable') throw new Error(scanData.error || 'Scan failed')
+
+      const newExpiry = v.read?.expiry_date || ''
+      await authFetch(`${API}/licenses/update.php`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          id: license.id,
+          ai_scan_result: JSON.stringify({ ...v, file_path: license.file_path }),
+          ...(newExpiry ? { expiry_date: newExpiry } : {}),
+        }),
+      })
+      setScan({ state: 'done', expiry: newExpiry || license.expiry_date, fresh: true, v })
+      load(true)
     } catch (err) {
-      setScan({ state: 'failed', error: /no expiry/i.test(err.message || '') ? 'No expiry date found on this license.' : `The scan didn’t work (${err.message || 'unknown error'}).` })
+      setScan({ state: 'failed', error: `The AI check didn’t work (${err.message || 'unknown error'}).` })
     }
   }
 
@@ -557,6 +608,7 @@ export default function LicensesPage() {
                       <StateBadge state={l._state} />
                     </div>
                     <p className="text-xs text-slate-600 truncate mt-0.5">{l.document_name}</p>
+                    {aiOf(l) && <div className="mt-1"><AiBadge status={aiOf(l).status} /></div>}
                     <p className={`text-xs mt-0.5 ${STATE[l._state].text}`}>{l.expiry_date ? `${fmtDate(l.expiry_date)} · ${relExpiry(l.expiry_date)}` : 'No expiry date'}</p>
                   </div>
                   {actions(l)}
@@ -601,7 +653,12 @@ export default function LicensesPage() {
                         <p className="text-slate-900 tabular-nums">{fmtDate(l.expiry_date)}</p>
                         <p className={`text-xs ${STATE[l._state].text}`}>{relExpiry(l.expiry_date) || 'No expiry date'}</p>
                       </td>
-                      <td className="px-5 py-3"><StateBadge state={l._state} /></td>
+                      <td className="px-5 py-3">
+                        <div className="flex flex-col items-start gap-1">
+                          <StateBadge state={l._state} />
+                          {aiOf(l) && <AiBadge status={aiOf(l).status} />}
+                        </div>
+                      </td>
                       <td className="px-5 py-3">{actions(l)}</td>
                     </tr>
                   ))}

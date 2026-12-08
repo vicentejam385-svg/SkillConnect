@@ -5,7 +5,7 @@ import { getAllProvinces, getMunicipalitiesByProvince, getBarangaysByMunicipalit
 import {
   RefreshCw, CheckCircle2, AlertCircle, User, Eye, EyeOff, FileText, Upload, X, Check,
   Mail, Phone, MapPin, Wrench, Lock, ShieldCheck, Trash2, Sparkles, Pencil, Camera,
-  KeyRound, BadgeCheck, CalendarDays, Clock, Hash, Circle, HardHat,
+  KeyRound, BadgeCheck, CalendarDays, Clock, Hash, Circle, HardHat, ShieldAlert, ShieldX, Shield,
 } from 'lucide-react'
 import { useAuth } from '../../../context/AuthContext'
 import { apiGet, apiPut, apiPost } from '../../../utils/api'
@@ -84,6 +84,31 @@ const fmtDate = s => {
   if (!s) return '—'
   const d = new Date(String(s).slice(0, 10) + 'T00:00:00')
   return isNaN(d) ? s : d.toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+// ── AI license check (Gemini) ──────────────────────────────────
+const LIC_TYPES = ['image/jpeg', 'image/png', 'application/pdf']
+const AI_STATE = {
+  verified:    { label: 'AI verified',  cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200', box: 'border-emerald-200 bg-emerald-50/50', icon: ShieldCheck },
+  review:      { label: 'For review',   cls: 'bg-amber-50 text-amber-700 ring-amber-200',       box: 'border-amber-200 bg-amber-50/50',     icon: ShieldAlert },
+  rejected:    { label: 'Not accepted', cls: 'bg-red-50 text-red-700 ring-red-200',             box: 'border-red-200 bg-red-50/50',         icon: ShieldX },
+  unavailable: { label: 'Not checked',  cls: 'bg-slate-50 text-slate-600 ring-slate-200',       box: 'border-slate-200 bg-slate-50',        icon: Shield },
+}
+const aiOf = l => {
+  if (!l?.ai_scan_result) return null
+  try {
+    const r = typeof l.ai_scan_result === 'string' ? JSON.parse(l.ai_scan_result) : l.ai_scan_result
+    return r && r.status ? r : null
+  } catch { return null }
+}
+function AiBadge({ status }) {
+  const a = AI_STATE[status]
+  if (!a) return null
+  return (
+    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full ring-1 ring-inset text-[10px] font-medium ${a.cls}`}>
+      <a.icon size={11} {...ICON} />{a.label}
+    </span>
+  )
 }
 // created_at is UTC from the database, last_login_at is Philippine time
 const parseUTC = s => { if (!s) return null; const d = new Date(String(s).replace(' ', 'T') + 'Z'); return isNaN(d) ? null : d }
@@ -388,11 +413,13 @@ export default function MyProfile() {
   const [licSaving,    setLicSaving]    = useState(false)
   const [dragOver,     setDragOver]     = useState(false)
   const [aiScanning,   setAiScanning]   = useState(false)
+  const [licCheck,     setLicCheck]     = useState(null)   // Gemini result for the chosen file
   const fileRef = useRef()
 
   const scanLicenseWithAI = async (file) => {
-    if (!file || !file.type.startsWith('image/')) return
+    if (!file || !LIC_TYPES.includes(file.type)) return
     setAiScanning(true)
+    setLicCheck(null)
     try {
       const base64 = await new Promise((res, rej) => {
         const r = new FileReader()
@@ -404,31 +431,35 @@ export default function MyProfile() {
       const response = await fetch(`${API}/licenses/scan.php`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ image: base64, mime_type: file.type })
+        body: JSON.stringify({ image: base64, mime_type: file.type, user_id: profile?.id, expiry_date: licForm.expiry_date }),
       })
       const data = await response.json()
+      const v = data.verification
+      if (v && v.status !== 'unavailable') setLicCheck(v)
+
       if (data.success && data.expiry_date) {
         setLicForm(p => ({ ...p, expiry_date: data.expiry_date }))
-        showToast('Expiry date read from your photo')
+        if (v?.blocked)                   showToast('This license can’t be accepted. See the details below.', 'error')
+        else if (v?.status === 'verified') showToast('License checked. Details match your profile.')
+        else                               showToast('Expiry date read. Please check the notes below.')
+      } else if (v?.checks?.document === 'not_id') {
+        showToast('This doesn’t look like a license or ID. Upload a clear photo of your license.', 'error')
+      } else if (v && v.status !== 'unavailable') {
+        showToast('No expiry date found. Enter it manually.', 'error')
       } else {
-        const noDate = /no expiry date/i.test(data.error || '')
-        showToast(
-          noDate
-            ? 'No expiry date found. Enter it manually.'
-            : 'Automatic scan is unavailable right now. Enter the expiry date manually.',
-          'error'
-        )
+        showToast('Automatic check is unavailable right now. Enter the expiry date manually.', 'error')
       }
     } catch (err) {
       console.error('AI scan error:', err)
-      showToast('Could not read the expiry date. Enter it manually.', 'error')
+      showToast('Could not check the license. Enter the expiry date manually.', 'error')
     }
     setAiScanning(false)
   }
 
   const pickLicense = f => {
+    setLicCheck(null)
     if (!f) { setLicFile(null); return false }
-    if (!f.type.startsWith('image/')) { showToast('Only image files (JPG, PNG) are allowed.', 'error'); return false }
+    if (!LIC_TYPES.includes(f.type)) { showToast('Only JPG, PNG or PDF files are allowed.', 'error'); return false }
     setLicFile(f); scanLicenseWithAI(f)
     return true
   }
@@ -448,8 +479,13 @@ export default function MyProfile() {
         method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: formData,
       })
       const data = await res.json()
-      if (!data.success) throw new Error(data.error)
-      showToast('License uploaded')
+      if (!data.success) {
+        if (data.verification) setLicCheck(data.verification)   // show why it was rejected
+        throw new Error(data.error)
+      }
+      const st = data.verification?.status
+      showToast(st === 'verified' ? 'License uploaded and verified' : st === 'review' ? 'License uploaded. An admin will review it.' : 'License uploaded')
+      setLicCheck(null)
       window.dispatchEvent(new Event('sc-setup-changed'))   // update the first-time setup checklist
       setLicForm({ document_name: '', expiry_date: '' })
       setLicFile(null)
@@ -792,7 +828,7 @@ export default function MyProfile() {
       {activeTab === 'licenses' && (
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-5 items-start">
           <div className="lg:col-span-2">
-            <Card icon={Upload} title="Upload a license" sub="We read the expiry date from your photo." delay={60}>
+            <Card icon={Upload} title="Upload a license" sub="We check your license and read the expiry date." delay={60}>
               <div className="p-5 sm:p-6 space-y-4">
                 <div
                   onDragOver={e => { e.preventDefault(); setDragOver(true) }}
@@ -801,7 +837,7 @@ export default function MyProfile() {
                   onClick={() => fileRef.current?.click()}
                   className={`group relative overflow-hidden border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-all duration-200
                     ${dragOver ? 'border-emerald-500 bg-emerald-50 scale-[1.01]' : 'border-slate-300 hover:border-emerald-400 hover:bg-emerald-50/40'}`}>
-                  <input ref={fileRef} type="file" className="hidden" accept=".jpg,.jpeg,.png"
+                  <input ref={fileRef} type="file" className="hidden" accept=".jpg,.jpeg,.png,.pdf"
                     onChange={e => { if (!pickLicense(e.target.files[0] || null)) e.target.value = '' }} />
                   {aiScanning && <span className="sp-beam" />}
                   {licFile ? (
@@ -812,14 +848,14 @@ export default function MyProfile() {
                           <p className="text-[13px] font-medium text-slate-800 truncate max-w-[160px]">{licFile.name}</p>
                           <p className="text-[11px] text-slate-400">{(licFile.size / 1024 / 1024).toFixed(2)} MB</p>
                         </div>
-                        <button onClick={e => { e.stopPropagation(); setLicFile(null); setAiScanning(false) }} aria-label="Remove file"
+                        <button onClick={e => { e.stopPropagation(); setLicFile(null); setAiScanning(false); setLicCheck(null) }} aria-label="Remove file"
                           className="w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors">
                           <X size={14} {...ICON} />
                         </button>
                       </div>
                       {aiScanning && (
                         <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-                          <Sparkles size={13} {...ICON} className="animate-pulse" /> Reading expiry date…
+                          <Sparkles size={13} {...ICON} className="animate-pulse" /> Checking your license…
                         </p>
                       )}
                     </div>
@@ -827,10 +863,30 @@ export default function MyProfile() {
                     <>
                       <span className="mx-auto w-11 h-11 rounded-full bg-slate-100 text-slate-400 group-hover:bg-emerald-100 group-hover:text-emerald-600 group-hover:-translate-y-1 flex items-center justify-center transition-all duration-300"><Upload size={20} {...ICON} /></span>
                       <p className="mt-3 text-sm text-slate-600">Drop a photo here or <span className="text-emerald-700 font-semibold">browse</span></p>
-                      <p className="text-xs text-slate-400 mt-1">JPG or PNG</p>
+                      <p className="text-xs text-slate-400 mt-1">JPG, PNG or PDF</p>
                     </>
                   )}
                 </div>
+
+                {licCheck && !aiScanning && (
+                  <div className={`sp-fadein rounded-xl border p-3 text-xs ${AI_STATE[licCheck.status]?.box || 'border-slate-200'}`}>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <AiBadge status={licCheck.status} />
+                      {licCheck.document_type && <span className="text-slate-600">{licCheck.document_type}</span>}
+                    </div>
+                    {licCheck.read?.name && (
+                      <p className="mt-2 text-slate-600">Name on ID: <span className="font-medium text-slate-800">{licCheck.read.name}</span></p>
+                    )}
+                    {licCheck.problems?.length > 0 && (
+                      <ul className="mt-1.5 list-disc pl-4 space-y-0.5 text-slate-700">
+                        {licCheck.problems.map((p, i) => <li key={i}>{p}</li>)}
+                      </ul>
+                    )}
+                    {licCheck.blocked && (
+                      <p className="mt-2 font-medium text-red-700">This file can’t be uploaded. Please upload your own valid license.</p>
+                    )}
+                  </div>
+                )}
 
                 <div>
                   <label htmlFor="lic-expiry" className={labelClass}>Expiry date <span className="text-red-500">*</span></label>
@@ -840,7 +896,7 @@ export default function MyProfile() {
                   {licForm.expiry_date && <p className="sp-fadein text-[11px] text-slate-500 mt-1">{fmtDate(licForm.expiry_date)}</p>}
                 </div>
 
-                <button onClick={handleLicenseUpload} disabled={licSaving} className={`${btnPrimary} w-full`}>
+                <button onClick={handleLicenseUpload} disabled={licSaving || aiScanning || licCheck?.blocked} className={`${btnPrimary} w-full`}>
                   {licSaving ? <RefreshCw size={15} {...ICON} className="animate-spin" /> : <Upload size={15} {...ICON} />}
                   {licSaving ? 'Uploading…' : 'Upload license'}
                 </button>
@@ -873,6 +929,7 @@ export default function MyProfile() {
                                 <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full ring-1 ring-inset text-[10px] font-medium ${ex.cls}`}>
                                   <span className={`w-1 h-1 rounded-full ${ex.dot}`} />{ex.label}
                                 </span>
+                                {aiOf(lic) && <AiBadge status={aiOf(lic).status} />}
                               </div>
                             </div>
                           </div>
