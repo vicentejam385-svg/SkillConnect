@@ -56,6 +56,13 @@ if ($userId) {
 
 // ── Check ─────────────────────────────────────────────────────
 $v = verifyLicense($imageBase64, $mimeType, $user, $enteredExpiry);
+if ($user) {
+    try {
+        $v = licenseApplyDuplicate($v, getDB(), (int)$user['id'], sha1((string)base64_decode($imageBase64)));
+    } catch (PDOException $e) {
+        error_log($e->getMessage());
+    }
+}
 
 if ($v['status'] === 'unavailable') {
     echo json_encode(['success' => false, 'error' => $v['message'], 'verification' => $v]);

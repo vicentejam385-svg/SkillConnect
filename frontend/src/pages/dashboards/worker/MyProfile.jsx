@@ -853,7 +853,7 @@ export default function MyProfile() {
       {activeTab === 'licenses' && (
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-5 items-start">
           <div className="lg:col-span-2">
-            <Card icon={Upload} title="Upload a license" sub="We check your license and read the expiry date." delay={60}>
+            <Card icon={Upload} title="Upload a license" sub="PRC license, TESDA NC/COC, or a trade or safety certificate." delay={60}>
               <div className="p-5 sm:p-6 space-y-4">
                 <div
                   onDragOver={e => { e.preventDefault(); setDragOver(true) }}

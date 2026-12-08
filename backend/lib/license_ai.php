@@ -17,6 +17,8 @@ function licenseAiConfig(): array {
         'block_expired'          => (bool)($cfg['block_expired'] ?? true),
         'block_no_expiry'        => (bool)($cfg['block_no_expiry'] ?? true),
         'allow_if_ai_down'       => (bool)($cfg['allow_if_ai_down'] ?? true),
+        // Only these kinds of documents can be uploaded
+        'accepted_categories'    => $cfg['accepted_categories'] ?? ['professional_license', 'trade_certificate'],
     ];
 }
 
@@ -65,17 +67,20 @@ function laSex(?string $s): string {
 // ── Gemini call ────────────────────────────────────────────────
 function geminiReadLicense(string $base64, string $mime, array $cfg): array {
     $prompt = <<<TXT
-You are checking a file uploaded by a construction / skilled worker as proof of a license or credential.
-ACCEPTED documents (mostly Philippine), as a card, paper certificate, photo or scan:
-- Driver's License (LTO), including Student Permit
-- PRC Professional ID / license (engineers, architects, master plumbers, electricians, etc.)
-- TESDA National Certificate (NC I, NC II, NC III, NC IV) or Certificate of Competency (COC)
-- Other trade / skills / safety licenses or certificates (e.g. welding, electrical, BOSH/COSH, crane or heavy equipment operator)
-- Government-issued IDs (UMID, Passport, Postal ID, PhilSys National ID, etc.)
+You are checking a file uploaded by a construction / skilled worker as proof of a WORK license or credential (mostly Philippine).
+It may be a card, a paper certificate, a photo or a scan.
 
-1. Decide if this is actually one of these documents. Set "is_id_document" to true for any of them.
+1. Decide if this is a real document of any kind (ID, license, certificate) — set "is_id_document".
    Say false for random photos, selfies, screenshots of plain text, blank pages, memes, receipts, school work, etc.
    Do NOT judge whether the document is fake or forged; only whether it is such a document.
+   Then set "category" to exactly one of:
+   - "professional_license": PRC Professional ID / license (engineers, architects, master plumbers, electricians, etc.)
+   - "trade_certificate": TESDA National Certificate (NC I-IV), Certificate of Competency (COC), or another trade,
+     skills or safety license/certificate (welding, electrical, BOSH/COSH, crane or heavy equipment operator, etc.)
+   - "drivers_license": LTO Driver's License or Student Permit
+   - "government_id": any other general ID (UMID, Passport, PhilSys National ID, Postal ID, voter's ID, company or school ID)
+   - "other": a document that is none of the above
+   - "not_a_document": not a document at all
 2. Read the holder's details exactly as printed. Philippine IDs often print names as "LAST, FIRST MIDDLE".
 3. Find the EXPIRY date ("Expiration Date", "Valid Until", "Valid Thru", "Validity", "Expiry"), not the issue or birth date.
    For a certificate that only says "valid for N years from <date>", compute the expiry date.
@@ -84,6 +89,7 @@ ACCEPTED documents (mostly Philippine), as a card, paper certificate, photo or s
 Return ONLY this JSON:
 {
   "is_id_document": true,
+  "category": "professional_license, trade_certificate, drivers_license, government_id, other, or not_a_document",
   "not_id_reason": "",
   "document_type": "e.g. Driver's License, PRC ID - Electronics Engineer, TESDA NC II - Electrical Installation",
   "issuing_agency": "e.g. Land Transportation Office",
@@ -203,6 +209,9 @@ function verifyLicense(string $base64, string $mime, ?array $user, string $enter
     $d = $ai['data'];
 
     $isId = !empty($d['is_id_document']) && ($d['is_id_document'] === true || $d['is_id_document'] === 'true');
+    $category = strtolower(trim((string)($d['category'] ?? '')));
+    if ($category === 'not_a_document') $isId = false;
+    $result['category'] = $category;
     $result['document_type'] = (string)($d['document_type'] ?? '');
     $readName = trim((string)($d['full_name'] ?? ''));
     if ($readName === '') $readName = trim(implode(' ', array_filter([$d['first_name'] ?? '', $d['middle_name'] ?? '', $d['last_name'] ?? '', $d['suffix'] ?? ''])));
@@ -231,6 +240,13 @@ function verifyLicense(string $base64, string $mime, ?array $user, string $enter
         $reason = trim((string)($d['not_id_reason'] ?? ''));
         $problems[] = 'The file does not look like a license, certificate or ID' . ($reason ? " ($reason)" : '') . '.';
         $blocked = $blocked || $cfg['block_not_id'];
+        $review  = true;
+    } elseif (!in_array($category, $cfg['accepted_categories'], true)) {
+        // A real document, but not a work license (e.g. driver's license, UMID, passport)
+        $result['checks']['document'] = 'not_accepted';
+        $label = trim((string)($d['document_type'] ?? '')) ?: 'This document';
+        $problems[] = $label . ' is not accepted. Upload a PRC license, a TESDA NC/COC, or another trade or safety certificate.';
+        $blocked = true;
         $review  = true;
     } else {
         $result['checks']['document'] = 'ok';
@@ -329,4 +345,53 @@ function verifyLicense(string $base64, string $mime, ?array $user, string $enter
     $result['status']   = $blocked ? 'rejected' : ($review ? 'review' : 'verified');
     $result['message']  = $problems ? implode(' ', $problems) : 'License looks valid and matches the user.';
     return $result;
+}
+
+// ── Duplicate check ────────────────────────────────────────────
+// Same file again, or the same license (same number / type + expiry) already on file for this user.
+// A newer copy of the same license with a LATER expiry date is a renewal and is allowed.
+function licenseFindDuplicate(PDO $pdo, int $userId, array $v, string $fileHash): string {
+    $stmt = $pdo->prepare("SELECT document_name, expiry_date, ai_scan_result FROM licenses WHERE user_id = ?");
+    $stmt->execute([$userId]);
+
+    $idNo   = laNorm($v['read']['id_number'] ?? '');
+    $type   = laNorm($v['read']['document_type'] ?? ($v['document_type'] ?? ''));
+    $expiry = $v['read']['expiry_date'] ?? '';
+
+    foreach ($stmt->fetchAll() as $row) {
+        $r = json_decode((string)($row['ai_scan_result'] ?? ''), true);
+        if (!is_array($r)) continue;
+        $name = $row['document_name'];
+
+        if ($fileHash !== '' && ($r['file_hash'] ?? '') === $fileHash) {
+            return "This exact file is already uploaded ($name).";
+        }
+        $rIdNo   = laNorm($r['read']['id_number'] ?? '');
+        $rType   = laNorm($r['read']['document_type'] ?? ($r['document_type'] ?? ''));
+        $rExpiry = (string)($row['expiry_date'] ?? '');
+        $notNewer = $expiry === '' || $rExpiry === '' || $expiry <= $rExpiry;
+
+        if ($idNo !== '' && $idNo === $rIdNo && $notNewer) {
+            return "This license is already on file ($name). Upload it again only when it is renewed.";
+        }
+        if ($idNo === '' && $type !== '' && $type === $rType && $expiry !== '' && $expiry === $rExpiry) {
+            return "This license is already on file ($name).";
+        }
+    }
+    return '';
+}
+
+// Adds the duplicate result to a verification (marks it rejected if it is a duplicate)
+function licenseApplyDuplicate(array $v, PDO $pdo, int $userId, string $fileHash): array {
+    $v['file_hash'] = $fileHash;
+    if (!in_array($v['status'] ?? '', ['verified', 'review', 'rejected'], true)) return $v;
+    $dup = licenseFindDuplicate($pdo, $userId, $v, $fileHash);
+    $v['checks']['duplicate'] = $dup === '' ? 'no' : 'yes';
+    if ($dup !== '') {
+        $v['problems'][] = $dup;
+        $v['blocked']    = true;
+        $v['status']     = 'rejected';
+        $v['message']    = implode(' ', $v['problems']);
+    }
+    return $v;
 }
