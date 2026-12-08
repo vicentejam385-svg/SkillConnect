@@ -1,0 +1,310 @@
+<?php
+// backend/lib/license_ai.php — checks a license/ID with Gemini Flash-Lite
+// It does NOT try to detect forged/fake IDs. It checks that the file really is an ID document,
+// reads the details, and compares them with the user's record in the database.
+
+function licenseAiConfig(): array {
+    $cfg = @include __DIR__ . '/../config/gemini.php';
+    $cfg = is_array($cfg) ? $cfg : [];
+    return [
+        'api_key'                => trim($cfg['api_key'] ?? ''),
+        'models'                 => array_values(array_unique(array_filter([
+            trim($cfg['model'] ?? ''), 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite',
+        ]))),
+        'block_not_id'           => (bool)($cfg['block_not_id'] ?? true),
+        'block_name_mismatch'    => (bool)($cfg['block_name_mismatch'] ?? true),
+        'block_details_mismatch' => (bool)($cfg['block_details_mismatch'] ?? false),
+        'block_expired'          => (bool)($cfg['block_expired'] ?? true),
+        'allow_if_ai_down'       => (bool)($cfg['allow_if_ai_down'] ?? true),
+    ];
+}
+
+// ── Helpers ────────────────────────────────────────────────────
+function laToday(): string {
+    return (new DateTime('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d');
+}
+
+// Any date text → YYYY-MM-DD, or '' if it can't be read
+function laDate(?string $s): string {
+    $s = trim((string)$s);
+    if ($s === '') return '';
+    if (preg_match('/(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})/', $s, $m)
+        && checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
+        return sprintf('%04d-%02d-%02d', $m[1], $m[2], $m[3]);
+    }
+    if (preg_match('/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/', $s, $m)) {   // mm/dd/yyyy (PH style), else dd/mm/yyyy
+        if (checkdate((int)$m[1], (int)$m[2], (int)$m[3])) return sprintf('%04d-%02d-%02d', $m[3], $m[1], $m[2]);
+        if (checkdate((int)$m[2], (int)$m[1], (int)$m[3])) return sprintf('%04d-%02d-%02d', $m[3], $m[2], $m[1]);
+    }
+    if (!preg_match('/[A-Za-z]{3}/', $s)) return '';                         // bad numeric date
+    $t = strtotime($s);                                                       // "MAY 12, 2027"
+    return $t ? date('Y-m-d', $t) : '';
+}
+
+// "Dela Cruz, JOSÉ-Ñino" → "DELA CRUZ JOSE NINO"
+function laNorm(?string $s): string {
+    $s = mb_strtoupper((string)$s, 'UTF-8');
+    $s = strtr($s, ['Ñ' => 'N', 'Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U', 'Ü' => 'U']);
+    $s = preg_replace('/[^A-Z0-9 ]+/', ' ', $s);
+    return trim(preg_replace('/\s+/', ' ', $s));
+}
+function laTokens(?string $s): array {
+    $n = laNorm($s);
+    return $n === '' ? [] : explode(' ', $n);
+}
+
+function laSex(?string $s): string {
+    $s = strtoupper(trim((string)$s));
+    if ($s === '') return '';
+    if ($s[0] === 'M') return 'male';
+    if ($s[0] === 'F') return 'female';
+    return '';
+}
+
+// ── Gemini call ────────────────────────────────────────────────
+function geminiReadLicense(string $base64, string $mime, array $cfg): array {
+    $prompt = <<<TXT
+You are checking a file uploaded as a worker's license or government ID (it may be Philippine:
+Driver's License, PhilSys National ID, UMID, PRC ID, Passport, Postal ID, TESDA certificate, etc.).
+
+1. Decide if this is actually an ID card / license / official ID document (photo or scan).
+   Say false for random photos, selfies, screenshots of plain text, blank pages, memes, receipts, etc.
+   Do NOT judge whether the ID is fake or forged; only whether it is an ID document.
+2. Read the holder's details exactly as printed. Philippine IDs often print names as "LAST, FIRST MIDDLE".
+3. Find the EXPIRY date ("Expiration Date", "Valid Until", "Valid Thru", "Expiry"), not the issue or birth date.
+4. Never include ID numbers, license numbers, or addresses.
+
+Return ONLY this JSON:
+{
+  "is_id_document": true,
+  "not_id_reason": "",
+  "document_type": "",
+  "readable": true,
+  "full_name": "",
+  "first_name": "",
+  "middle_name": "",
+  "last_name": "",
+  "suffix": "",
+  "birthdate": "YYYY-MM-DD or empty",
+  "sex": "male, female, or empty",
+  "expiry_date": "YYYY-MM-DD or empty",
+  "has_no_expiry": false
+}
+TXT;
+
+    $payload = json_encode([
+        'contents' => [[
+            'role'  => 'user',
+            'parts' => [
+                ['inline_data' => ['mime_type' => $mime, 'data' => $base64]],
+                ['text' => $prompt],
+            ],
+        ]],
+        'generationConfig' => [
+            'responseMimeType' => 'application/json',
+            'maxOutputTokens'  => 2048,
+        ],
+    ]);
+
+    $lastError = 'No Gemini model available.';
+    foreach ($cfg['models'] as $model) {
+        $ch = curl_init('https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $payload,
+            CURLOPT_TIMEOUT        => 60,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/json', 'x-goog-api-key: ' . $cfg['api_key']],
+        ]);
+        $raw     = curl_exec($ch);
+        $code    = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlErr = curl_error($ch);
+        curl_close($ch);
+
+        if ($curlErr) return ['ok' => false, 'error' => 'Could not reach Gemini: ' . $curlErr, 'model' => $model];
+
+        $resp = json_decode((string)$raw, true);
+        if ($code === 404) {                       // model retired / not found → try the next one
+            $lastError = $resp['error']['message'] ?? "Model $model not found.";
+            continue;
+        }
+        if ($code >= 400 || isset($resp['error'])) {
+            error_log("Gemini error ($model): " . substr((string)$raw, 0, 1000));
+            return ['ok' => false, 'error' => 'Gemini: ' . ($resp['error']['message'] ?? "HTTP $code"), 'model' => $model];
+        }
+
+        $text = '';
+        foreach ($resp['candidates'][0]['content']['parts'] ?? [] as $p) {
+            if (empty($p['thought']) && isset($p['text'])) $text .= $p['text'];
+        }
+        $text = trim(preg_replace('/```json|```/i', '', $text));
+        $data = json_decode($text, true);
+        if (!is_array($data) && preg_match('/\{.*\}/s', $text, $m)) $data = json_decode($m[0], true);
+        if (!is_array($data)) {
+            error_log("Gemini unreadable reply ($model): " . substr($text, 0, 1000));
+            return ['ok' => false, 'error' => 'Gemini returned an unreadable answer.', 'model' => $model];
+        }
+        return ['ok' => true, 'data' => $data, 'model' => $model];
+    }
+    return ['ok' => false, 'error' => $lastError, 'model' => ''];
+}
+
+// ── Main check ─────────────────────────────────────────────────
+// $user = row from `users` (SELECT *). Uses birthdate / gender columns only if they exist and are filled.
+// $enteredExpiry = expiry date typed in the form ('' if none).
+function verifyLicense(string $base64, string $mime, ?array $user, string $enteredExpiry = ''): array {
+    $cfg    = licenseAiConfig();
+    $result = [
+        'status'      => 'unavailable',   // verified | review | rejected | unavailable
+        'blocked'     => false,
+        'message'     => '',
+        'problems'    => [],
+        'checked_at'  => date('c'),
+        'model'       => '',
+        'document_type' => '',
+        'checks'      => ['document' => 'not_checked', 'name' => 'not_checked', 'birthdate' => 'not_checked',
+                          'sex' => 'not_checked', 'expiry' => 'not_checked'],
+        'read'        => ['name' => '', 'birthdate' => '', 'sex' => '', 'expiry_date' => ''],
+        'days_left'   => null,
+    ];
+
+    if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], true)) {
+        $result['message'] = 'This file type cannot be checked by the AI.';
+        $result['blocked'] = !$cfg['allow_if_ai_down'];
+        return $result;
+    }
+    if ($cfg['api_key'] === '') {
+        $result['message'] = 'Gemini API key is not configured (backend/config/gemini.php).';
+        $result['blocked'] = !$cfg['allow_if_ai_down'];
+        return $result;
+    }
+
+    $ai = geminiReadLicense($base64, $mime, $cfg);
+    $result['model'] = $ai['model'] ?? '';
+    if (!$ai['ok']) {
+        $result['message'] = $ai['error'];
+        $result['blocked'] = !$cfg['allow_if_ai_down'];
+        return $result;
+    }
+    $d = $ai['data'];
+
+    $isId = !empty($d['is_id_document']) && ($d['is_id_document'] === true || $d['is_id_document'] === 'true');
+    $result['document_type'] = (string)($d['document_type'] ?? '');
+    $readName = trim((string)($d['full_name'] ?? ''));
+    if ($readName === '') $readName = trim(implode(' ', array_filter([$d['first_name'] ?? '', $d['middle_name'] ?? '', $d['last_name'] ?? '', $d['suffix'] ?? ''])));
+    $result['read'] = [
+        'name'        => $readName,
+        'birthdate'   => laDate($d['birthdate'] ?? ''),
+        'sex'         => laSex($d['sex'] ?? ''),
+        'expiry_date' => laDate($d['expiry_date'] ?? ''),
+    ];
+
+    $blocked  = false;
+    $review   = false;
+    $problems = [];
+
+    // 1. Is it an ID at all?
+    if (!$isId) {
+        $result['checks']['document'] = 'not_id';
+        $reason = trim((string)($d['not_id_reason'] ?? ''));
+        $problems[] = 'The file does not look like a license or ID' . ($reason ? " ($reason)" : '') . '.';
+        $blocked = $blocked || $cfg['block_not_id'];
+        $review  = true;
+    } else {
+        $result['checks']['document'] = 'ok';
+    }
+
+    if ($isId) {
+        // 2. Name
+        if ($user) {
+            $idTokens = array_unique(array_merge(
+                laTokens($readName), laTokens($d['first_name'] ?? ''), laTokens($d['middle_name'] ?? ''), laTokens($d['last_name'] ?? '')
+            ));
+            $first = laTokens($user['first_name'] ?? '');
+            $last  = laTokens($user['last_name'] ?? '');
+            $missFirst = array_diff($first, $idTokens);
+            $missLast  = array_diff($last, $idTokens);
+
+            if ($idTokens === []) {
+                $result['checks']['name'] = 'unreadable';
+                $problems[] = 'The name on the ID could not be read.';
+                $review = true;
+            } elseif (!$missFirst && !$missLast) {
+                $result['checks']['name'] = 'match';
+            } elseif (!$missLast && count($missFirst) < count($first)) {
+                $result['checks']['name'] = 'partial';        // e.g. "Juan Carlos" in DB, "Juan" on ID
+                $review = true;
+                $problems[] = 'The name only partly matches (ID shows "' . $readName . '").';
+            } else {
+                $result['checks']['name'] = 'mismatch';
+                $dbName = trim(($user['first_name'] ?? '') . ' ' . ($user['last_name'] ?? ''));
+                $problems[] = 'The name on the ID ("' . $readName . '") does not match "' . $dbName . '".';
+                $blocked = $blocked || $cfg['block_name_mismatch'];
+                $review  = true;
+            }
+
+            // 3. Birthdate (only if the users table has it)
+            $dbBirth = laDate($user['birthdate'] ?? $user['birth_date'] ?? '');
+            if ($dbBirth !== '' && $result['read']['birthdate'] !== '') {
+                if ($dbBirth === $result['read']['birthdate']) {
+                    $result['checks']['birthdate'] = 'match';
+                } else {
+                    $result['checks']['birthdate'] = 'mismatch';
+                    $problems[] = 'Birthdate on the ID (' . $result['read']['birthdate'] . ') does not match the record.';
+                    $blocked = $blocked || $cfg['block_details_mismatch'];
+                    $review  = true;
+                }
+            }
+
+            // 4. Sex / gender (only if the users table has it)
+            $dbSex = laSex($user['gender'] ?? $user['sex'] ?? '');
+            if ($dbSex !== '' && $result['read']['sex'] !== '') {
+                if ($dbSex === $result['read']['sex']) {
+                    $result['checks']['sex'] = 'match';
+                } else {
+                    $result['checks']['sex'] = 'mismatch';
+                    $problems[] = 'Sex on the ID (' . $result['read']['sex'] . ') does not match the record.';
+                    $blocked = $blocked || $cfg['block_details_mismatch'];
+                    $review  = true;
+                }
+            }
+        }
+
+        // 5. Expiry
+        $today    = laToday();
+        $aiExpiry = $result['read']['expiry_date'];
+        $entered  = laDate($enteredExpiry);
+        $useDate  = $aiExpiry !== '' ? $aiExpiry : $entered;
+
+        if (!empty($d['has_no_expiry']) && $aiExpiry === '') {
+            $result['checks']['expiry'] = 'no_expiry';
+        } elseif ($useDate === '') {
+            $result['checks']['expiry'] = 'not_found';
+            $problems[] = 'No expiry date was found on the ID.';
+            $review = true;
+        } else {
+            $days = (int)(new DateTime($today))->diff(new DateTime($useDate))->format('%r%a');
+            $result['days_left'] = $days;
+            if ($days < 0) {
+                $result['checks']['expiry'] = 'expired';
+                $problems[] = 'The license expired on ' . $useDate . '.';
+                $blocked = $blocked || $cfg['block_expired'];
+                $review  = true;
+            } else {
+                $result['checks']['expiry'] = 'valid';
+                if ($days <= 30) $problems[] = "The license expires in $days day(s).";
+            }
+            if ($aiExpiry !== '' && $entered !== '' && $aiExpiry !== $entered) {
+                $problems[] = "The expiry date entered ($entered) differs from the ID ($aiExpiry).";
+                $review = true;
+            }
+        }
+    }
+
+    $result['problems'] = $problems;
+    $result['blocked']  = $blocked;
+    $result['status']   = $blocked ? 'rejected' : ($review ? 'review' : 'verified');
+    $result['message']  = $problems ? implode(' ', $problems) : 'License looks valid and matches the user.';
+    return $result;
+}

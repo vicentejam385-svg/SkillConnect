@@ -3,6 +3,7 @@ require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
 require_once __DIR__ . '/../../middleware/audit.php';
+require_once __DIR__ . '/../../lib/license_ai.php';
 
 handleCors();
 header('Content-Type: application/json');
@@ -43,7 +44,7 @@ if (!$userId || !$expiryDate) {
 
 try {
     $pdo = getDB();
-    $chk = $pdo->prepare("SELECT id, type, user_code, first_name, last_name FROM users WHERE id = ?");
+    $chk = $pdo->prepare("SELECT * FROM users WHERE id = ?");   // * so birthdate/gender are used if you add them
     $chk->execute([$userId]);
     $owner = $chk->fetch();
     if (!$owner) {
@@ -104,8 +105,31 @@ try {
         }
     }
 
-    $pdo->prepare("INSERT INTO licenses (user_id, document_name, file_path, expiry_date) VALUES (?, ?, ?, ?)")
-        ->execute([$userId, $documentName, $filePath, $expiryDate]);
+    // ── AI check (Gemini Flash-Lite) on the file that is now on the server ──
+    $diskPath = __DIR__ . '/../../../uploads/licenses/' . basename($filePath);
+    if (!is_file($diskPath)) {
+        http_response_code(422);
+        echo json_encode(['success' => false, 'error' => 'License file not found on the server.']);
+        exit;
+    }
+    $diskMime     = (new finfo(FILEINFO_MIME_TYPE))->file($diskPath);
+    $verification = verifyLicense(base64_encode(file_get_contents($diskPath)), $diskMime, $owner, $expiryDate);
+
+    if ($verification['blocked']) {
+        if ($isMultipart) @unlink($diskPath);   // don't keep a rejected upload
+        http_response_code(422);
+        echo json_encode([
+            'success'      => false,
+            'error'        => 'License rejected: ' . $verification['message'],
+            'verification' => $verification,
+        ]);
+        exit;
+    }
+    // Use the expiry date printed on the card when the AI could read it
+    if ($verification['read']['expiry_date'] !== '') $expiryDate = $verification['read']['expiry_date'];
+
+    $pdo->prepare("INSERT INTO licenses (user_id, document_name, file_path, expiry_date, ai_scan_result) VALUES (?, ?, ?, ?, ?)")
+        ->execute([$userId, $documentName, $filePath, $expiryDate, json_encode($verification)]);
     $licenseId = (int)$pdo->lastInsertId();
 
     $row = $pdo->prepare(
@@ -125,11 +149,11 @@ try {
         'target_type'    => 'licenses',
         'target_id'      => $licenseId,
         'target_label'   => $documentName . ' — ' . $ownerName,
-        'new_values'     => ['document' => $documentName, 'expiry_date' => $expiryDate],
+        'new_values'     => ['document' => $documentName, 'expiry_date' => $expiryDate, 'ai_check' => $verification['status']],
     ]));
 
     http_response_code(201);
-    echo json_encode(['success' => true, 'license' => $row->fetch()]);
+    echo json_encode(['success' => true, 'license' => $row->fetch(), 'verification' => $verification]);
 } catch (PDOException $e) {
     // Remove the uploaded file so it isn't left without a license record
     if (!empty($storedName) && isset($uploadDir) && is_file($uploadDir . $storedName)) {
