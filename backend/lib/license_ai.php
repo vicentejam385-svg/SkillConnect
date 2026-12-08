@@ -115,6 +115,12 @@ Return ONLY this JSON:
 }
 TXT;
 
+    if (!empty($cfg['services'])) {
+        $prompt .= "\n\nThe company's services (and the professions for each) are:\n" . implode("\n", $cfg['service_lines'])
+                 . "\nAlso add \"related_services\": a list of the services above (exact names) that this document"
+                 . " qualifies the holder to work on. Use [] if none.";
+    }
+
     $payload = json_encode([
         'contents' => [[
             'role'  => 'user',
@@ -176,8 +182,17 @@ TXT;
 // ── Main check ─────────────────────────────────────────────────
 // $user = row from `users` (SELECT *). Uses birthdate / gender columns only if they exist and are filled.
 // $enteredExpiry = expiry date typed in the form ('' if none).
-function verifyLicense(string $base64, string $mime, ?array $user, string $enteredExpiry = ''): array {
+function verifyLicense(string $base64, string $mime, ?array $user, string $enteredExpiry = '', array $services = []): array {
     $cfg    = licenseAiConfig();
+    // $services: [name => description] (or a plain list of names)
+    $cfg['services'] = [];
+    $cfg['service_lines'] = [];
+    foreach ($services as $k => $v) {
+        $name = trim(is_string($k) ? $k : (string)$v);
+        if ($name === '') continue;
+        $cfg['services'][] = $name;
+        $cfg['service_lines'][] = '- ' . $name . (is_string($k) && trim((string)$v) !== '' ? ' (' . trim((string)$v) . ')' : '');
+    }
     $result = [
         'status'      => 'unavailable',   // verified | review | rejected | unavailable
         'blocked'     => false,
@@ -217,6 +232,12 @@ function verifyLicense(string $base64, string $mime, ?array $user, string $enter
     $category = strtolower(trim((string)($d['category'] ?? '')));
     if ($category === 'not_a_document') $isId = false;
     $result['category'] = $category;
+    // Services this credential is related to (only names from the company's list)
+    $lower = array_map('strtolower', $cfg['services'] ?? []);
+    $result['related_services'] = array_values(array_filter(
+        array_map(fn($s) => trim((string)$s), (array)($d['related_services'] ?? [])),
+        fn($s) => $s !== '' && in_array(strtolower($s), $lower, true)
+    ));
     $result['document_type'] = (string)($d['document_type'] ?? '');
     $readName = trim((string)($d['full_name'] ?? ''));
     if ($readName === '') $readName = trim(implode(' ', array_filter([$d['first_name'] ?? '', $d['middle_name'] ?? '', $d['last_name'] ?? '', $d['suffix'] ?? ''])));
@@ -404,4 +425,10 @@ function licenseApplyDuplicate(array $v, PDO $pdo, int $userId, string $fileHash
         $v['message']    = implode(' ', $v['problems']);
     }
     return $v;
+}
+
+/** Names of the company's services (specializations), for the AI to match credentials against */
+function licenseServiceNames(PDO $pdo): array {
+    // [name => description], e.g. "Electrical Installation" => "Electrical Engineer / Electrician"
+    return $pdo->query("SELECT name, COALESCE(description, '') FROM specializations ORDER BY name")->fetchAll(PDO::FETCH_KEY_PAIR) ?: [];
 }

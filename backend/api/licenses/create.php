@@ -113,7 +113,7 @@ try {
         exit;
     }
     $diskMime     = (new finfo(FILEINFO_MIME_TYPE))->file($diskPath);
-    $verification = verifyLicense(base64_encode(file_get_contents($diskPath)), $diskMime, $owner, $expiryDate);
+    $verification = verifyLicense(base64_encode(file_get_contents($diskPath)), $diskMime, $owner, $expiryDate, licenseServiceNames($pdo));
     $verification = licenseApplyDuplicate($verification, $pdo, $userId, sha1_file($diskPath));
 
     if ($verification['blocked']) {

@@ -19,6 +19,7 @@
 // All times are Asia/Manila (the DB session runs in UTC, so times are made in PHP).
 
 require_once __DIR__ . '/../config/brevo.php';
+require_once __DIR__ . '/credentials.php';   // related licenses / NC II count too
 
 if (!defined('JOB_OFFER_HOURS')) {
     define('JOB_OFFER_HOURS', 24);
@@ -120,18 +121,24 @@ function jobOfferEligibleWorkers(PDO $pdo, array $jo, ?int $onlyWorkerId = null)
 
     $licCol = jobOfferLicenseOwnerColumn($pdo);
     $busy   = JOB_OFFER_BUSY_STATUSES;
+    // Workers outside the specialization who have a valid related license / certificate (ids are integers)
+    $related = implode(',', array_map('intval', array_keys(credQualifiedWorkers($pdo, (string)($jo['service'] ?? ''))))) ?: '0';
 
     $sql = "SELECT u.id, u.first_name, u.last_name, u.email
             FROM users u
             WHERE u.type = 'worker'
               AND u.status_id = :active
-              AND u.specialization_id = :service
-              -- at least one license that has not expired
-              AND EXISTS (
-                    SELECT 1 FROM licenses l
-                    WHERE l.`$licCol` = u.id
-                      AND l.expiry_date IS NOT NULL
-                      AND l.expiry_date >= :today
+              AND (
+                    -- same specialization + at least one license that has not expired
+                    (u.specialization_id = :service
+                     AND EXISTS (
+                           SELECT 1 FROM licenses l
+                           WHERE l.`$licCol` = u.id
+                             AND l.expiry_date IS NOT NULL
+                             AND l.expiry_date >= :today
+                     ))
+                    -- or a valid license / certificate related to this service (e.g. TESDA NC II)
+                    OR u.id IN ($related)
               )
               -- no other open job order on the same dates
               AND NOT EXISTS (
@@ -216,7 +223,7 @@ function jobOfferSend(PDO $pdo, int $jobOrderId, bool $resetDeclines = true): ar
         if (!empty($w['email'])) {
             $name = trim($w['first_name'] . ' ' . $w['last_name']);
             $html = jobOfferMailHtml($name, 'You have a new job offer', [
-                'A new <strong>' . htmlspecialchars($jo['service'] ?: 'job', ENT_QUOTES, 'UTF-8') . '</strong> job matches your specialization.',
+                'A new <strong>' . htmlspecialchars($jo['service'] ?: 'job', ENT_QUOTES, 'UTF-8') . '</strong> job matches your skills.',
                 'The first worker to accept gets the job, so open your Inbox soon. The offer is open for ' . JOB_OFFER_HOURS . ' hours.',
             ], $jo, false);
             if (jobOfferSendMail($w['email'], $name, $title, $html)) $emailed++;

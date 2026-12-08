@@ -410,6 +410,7 @@ export default function JobOrdersPage() {
   const [contracts,      setContracts]      = useState([])
   const [inquiries,      setInquiries]      = useState([])
   const [serviceDefaults, setServiceDefaults] = useState([]) // [{ service, default_contract_type_id, default_contract_type }]
+  const [qualified,      setQualified]      = useState({})  // { 'electrical': { workerId: 'TESDA NC II …' } } related licenses / certificates
   const [search,        setSearch]         = useState('')
   const [filterStatus,   setFilterStatus]   = useState('')
   const [filterContract, setFilterContract] = useState('')
@@ -482,12 +483,14 @@ export default function JobOrdersPage() {
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true)
     try {
-      const [joData, cData, ctData, inqData] = await Promise.all([
+      const [joData, cData, ctData, inqData, qData] = await Promise.all([
         apiGet('/api/job-orders/list.php', { per_page: 500 }),
         apiGet('/api/contacts/list.php',   { per_page: 500 }),
         apiGet('/api/config/contract-types.php'),
         apiGet('/api/inquiries/list.php',  { per_page: 500 }),
+        apiGet('/api/licenses/qualified-workers.php').catch(() => ({ services: {} })),
       ])
+      setQualified(qData?.services || {})
       setJobOrders(joData.job_orders     || [])
       setServiceDefaults(joData.service_defaults || [])
       setContacts(cData.contacts         || [])
@@ -925,7 +928,7 @@ export default function JobOrdersPage() {
       {showForm && (
         <JobOrderModal
           {...{ form, f, editTarget, saving, contacts, clients, contracts, inquiries, today, closeForm, handleSave, handleClientChange, calcEndDate,
-                isWorkerAvailable, getWorkerBusyRanges, getWorkerNextAvailable, showToast, hasDraft, onDiscardDraft: discardDraft, confirmJob, savedForm: saved.current, contractRange,
+                isWorkerAvailable, getWorkerBusyRanges, getWorkerNextAvailable, showToast, hasDraft, onDiscardDraft: discardDraft, confirmJob, savedForm: saved.current, contractRange, qualified,
                 onPlanVisit: jo => { closeForm(); navigate('/admin/scheduling', { state: { planVisitFor: jo.id } }) } }}
         />
       )}
@@ -1064,7 +1067,7 @@ function InfoTip({ children, tone = 'slate', label = 'More info' }) {
 function JobOrderModal({
   form, f, editTarget, saving, contacts, clients, contracts, inquiries, today, closeForm, handleSave, handleClientChange,
   calcEndDate, isWorkerAvailable, getWorkerBusyRanges, getWorkerNextAvailable,
-  showToast, hasDraft, onDiscardDraft, confirmJob, onPlanVisit, savedForm, contractRange,
+  showToast, hasDraft, onDiscardDraft, confirmJob, onPlanVisit, savedForm, contractRange, qualified = {},
 }) {
   useEffect(() => {
     const onKey = e => e.key === 'Escape' && closeForm()
@@ -1095,8 +1098,10 @@ function JobOrderModal({
   const requiredSpec = inquiryReason || (editTarget ? currentWorker?.specialization : '') || ''
   // Only workers with the same specialization as the inquiry (spacing and capital letters ignored)
   const sameSpec = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
+  // Workers with a valid license / certificate related to the service (e.g. TESDA NC II), even with another specialization
+  const credentialOf = w => (qualified[String(requiredSpec || '').trim().toLowerCase()] || {})[w.id] || null
   const matched = requiredSpec
-    ? allWorkers.filter(w => sameSpec(w.specialization, requiredSpec) || (currentWorker && w.id === currentWorker.id))
+    ? allWorkers.filter(w => sameSpec(w.specialization, requiredSpec) || credentialOf(w) || (currentWorker && w.id === currentWorker.id))
     : []
   const hasDates = !!(form.start_date && form.end_date)
   // Once the dates are picked, only workers who are free on those dates are listed
@@ -1107,7 +1112,9 @@ function JobOrderModal({
     const nextAvail = getWorkerNextAvailable(w.id, editTarget?.id)
     return (
       <option key={w.id} value={w.id} disabled={hasDates && !available}>
-        {w.full_name}{w.specialization ? ` — ${w.specialization}` : ''}{hasDates && !available ? ` (Busy until ${nextAvail || '?'})` : ''}
+        {w.full_name}{w.specialization ? ` — ${w.specialization}` : ''}
+        {requiredSpec && !sameSpec(w.specialization, requiredSpec) && credentialOf(w) ? ` · has ${credentialOf(w)}` : ''}
+        {hasDates && !available ? ` (Busy until ${nextAvail || '?'})` : ''}
       </option>
     )
   }
@@ -1381,8 +1388,8 @@ function JobOrderModal({
             {canPick && requiredSpec && (
               <p className="text-xs text-slate-500 mt-1.5">
                 {matched.length
-                  ? <>Showing workers who specialise in <span className="font-medium text-slate-700">{requiredSpec}</span>.</>
-                  : <span className="text-amber-700">No workers specialise in “{requiredSpec}” yet. Add one in Workers first.</span>}
+                  ? <>Showing workers who specialise in <span className="font-medium text-slate-700">{requiredSpec}</span> or have a related license or certificate (e.g. NC II).</>
+                  : <span className="text-amber-700">No workers specialise in “{requiredSpec}” or have a related license yet. Add one in Workers first.</span>}
                 {hasDates ? ' Only workers who are free on these dates are listed.' : ' Pick a start date to see who is free.'}
               </p>
             )}

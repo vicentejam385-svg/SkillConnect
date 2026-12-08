@@ -55,7 +55,9 @@ if ($userId) {
 }
 
 // ── Check ─────────────────────────────────────────────────────
-$v = verifyLicense($imageBase64, $mimeType, $user, $enteredExpiry);
+$services = [];
+try { $services = licenseServiceNames(getDB()); } catch (PDOException $e) { error_log($e->getMessage()); }
+$v = verifyLicense($imageBase64, $mimeType, $user, $enteredExpiry, $services);
 if ($user) {
     try {
         $v = licenseApplyDuplicate($v, getDB(), (int)$user['id'], sha1((string)base64_decode($imageBase64)));

@@ -164,15 +164,21 @@ function svWorkerOptions(PDO $pdo, array $jo, ?string $start, ?string $end, ?int
          ORDER BY u.first_name, u.last_name"
     );
     $st->execute([jobOrderToday()]);
+    // Workers with a valid license / certificate related to the service (e.g. TESDA NC II)
+    $related = credQualifiedWorkers($pdo, (string)($jo['service'] ?? ''));
     $out = [];
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $w) {
-        $wid = (int)$w['id'];
+        $wid  = (int)$w['id'];
+        $spec = !empty($jo['service_id']) && (int)$w['specialization_id'] === (int)$jo['service_id'];
+        $cred = $related[$wid] ?? null;
         $out[] = [
             'id'             => $wid,
             'full_name'      => $w['full_name'],
             'specialization' => $w['specialization'],
-            'matches'        => !empty($jo['service_id']) && (int)$w['specialization_id'] === (int)$jo['service_id'],
-            'license_ok'     => (bool)$w['license_ok'],
+            // Same specialization, or a related license / certificate
+            'matches'        => $spec || $cred !== null,
+            'license_ok'     => (bool)$w['license_ok'] || $cred !== null,
+            'via_credential' => !$spec ? $cred : null,
             'is_assigned'    => !empty($jo['worker_user_id']) && (int)$jo['worker_user_id'] === $wid,
             'busy_with'      => ($start && $end) ? svWorkerClash($pdo, $wid, $start, $end, $excludeVisitId) : null,
         ];
@@ -197,7 +203,7 @@ function svCheckWorker(PDO $pdo, array $jo, string $type, int $workerId): ?strin
     foreach ($opts as $o) {
         if ($o['id'] !== $workerId) continue;
         if ($type === 'ocular') {
-            if (!$o['matches']) return $o['full_name'] . ' does not specialise in ' . ($jo['service'] ?: 'this service') . '.';
+            if (!$o['matches']) return $o['full_name'] . ' does not specialise in ' . ($jo['service'] ?: 'this service') . ' and has no related license or certificate.';
             if (!$o['license_ok']) return $o['full_name'] . ' has no valid license.';
         }
         return null;

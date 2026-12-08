@@ -127,6 +127,7 @@ function licDetails(v) {
     ['Issued on',      r.issue_date && fmtDate(r.issue_date)],
     ['Expires on',     r.expiry_date && fmtDate(r.expiry_date)],
     ['Other details',  r.other_details],
+    ['Qualifies for',  (v?.related_services || []).join(', ')],
   ].filter(([, val]) => val)
 }
 // created_at is UTC from the database, last_login_at is Philippine time

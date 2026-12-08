@@ -872,7 +872,8 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
   const workerNote = w => w.busy_with ? `busy (${w.busy_with})`
     : type === 'ocular' && !w.matches ? 'different specialization'
     : type === 'ocular' && !w.license_ok ? 'no valid license'
-    : w.is_assigned ? 'assigned to this job' : ''
+    : w.is_assigned ? 'assigned to this job'
+    : w.via_credential ? `has ${w.via_credential}` : ''
   // Only workers with the job's service / specialization (keep the one already chosen when editing)
   const sortedWorkers = opts.workers.filter(w => w.matches || String(w.id) === String(worker)).sort((a, b) =>
     (b.is_assigned - a.is_assigned) || (usable(b) - usable(a)) || (b.matches - a.matches) || a.full_name.localeCompare(b.full_name))
@@ -1129,7 +1130,7 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
             {fieldError('worker')}
             {!err('worker') && (
               <p className="text-xs text-slate-500 mt-1.5">
-                Showing <span className="font-medium text-slate-700">{opts.service || 'this service'}</span> workers only.
+                Showing <span className="font-medium text-slate-700">{opts.service || 'this service'}</span> workers and workers with a related license or certificate.
                 {type === 'ocular' ? ' They need a valid license to go.' : ' Busy workers are greyed out.'}
               </p>
             )}
