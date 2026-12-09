@@ -4,9 +4,9 @@ import {
   Plus, Search, Eye, X, ArrowRight, FileText, CalendarDays, HardHat, CheckCircle2, AlertCircle,
   RefreshCw, Users, ShieldAlert, ShieldCheck, ShieldX, Shield,
   ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown,
-  Mail, Phone, Smartphone, MapPin, Copy, Check, Clock, ExternalLink, Wrench,
+  Mail, Phone, Smartphone, MapPin, Copy, Check, Clock, ExternalLink, Wrench, Upload, Lock, ScanLine, Trash2,
 } from 'lucide-react'
-import { apiGet, apiPost } from '../../../utils/api'
+import api, { apiGet, apiPost } from '../../../utils/api'
 import { validateEmail, validateMobile, validatePhone, validateUsername } from '../../../utils/validators'
 import { createPortal } from 'react-dom'
 import { useAutoRefresh } from '../../../utils/useAutoRefresh'
@@ -542,7 +542,7 @@ function WorkerDrawer({ worker, jobs, license, onClose, onOpenScheduling, showTo
 }
 
 // ── Workers Page ───────────────────────────────────────────────
-const EMPTY_FORM = { first_name: '', middle_name: '', last_name: '', suffix: '', email: '', mobile: '+63', phone: '', username: '', specialization_id: '', status_id: '1' }
+const EMPTY_FORM = { first_name: '', middle_name: '', last_name: '', suffix: '', birthdate: '', gender: '', email: '', mobile: '+63', phone: '', username: '', specialization_id: '', status_id: '1' }
 
 export default function WorkersPage() {
   const navigate = useNavigate()
@@ -565,6 +565,7 @@ export default function WorkersPage() {
   const [usernameSuggestions, setUsernameSuggestions] = useState([])
   const [saving,          setSaving]          = useState(false)
   const [errors,          setErrors]          = useState({})
+  const [license,         setLicense]         = useState(null)   // { file, v, locked: [form keys filled from it] }
 
   useEffect(() => {
     const first = form.first_name.trim().toLowerCase().replace(/\s+/g, '')
@@ -580,6 +581,28 @@ export default function WorkersPage() {
 
   const showToast = useCallback((msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3500) }, [])
   const f = (key, val) => { setForm(p => ({ ...p, [key]: val })); setErrors(e => ({ ...e, [key]: undefined })) }
+
+  // License scanned: fill the details it shows and lock them
+  const applyLicense = (file, v) => {
+    const r = v?.read || {}
+    const vals = {
+      first_name:  titleCase(r.first_name),
+      middle_name: titleCase(r.middle_name),
+      last_name:   titleCase(r.last_name),
+      suffix:      titleCase(r.suffix),
+      birthdate:   r.birthdate || '',
+      gender:      ['male', 'female'].includes(r.sex) ? r.sex : '',
+    }
+    const locked = Object.keys(vals).filter(k => vals[k])
+    setForm(p => ({ ...p, ...Object.fromEntries(locked.map(k => [k, vals[k]])) }))
+    setErrors(e => ({ ...e, ...Object.fromEntries(locked.map(k => [k, undefined])) }))
+    setLicense({ file, v, locked })
+  }
+  // License removed: clear what it filled in
+  const removeLicense = () => {
+    if (license?.locked?.length) setForm(p => ({ ...p, ...Object.fromEntries(license.locked.map(k => [k, ''])) }))
+    setLicense(null)
+  }
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true)
@@ -657,7 +680,7 @@ export default function WorkersPage() {
   // ── Create (unchanged validation + email)
   const handleCreate = async () => {
     // All errors are shown under their fields at once
-    const nameRe = /^[A-Za-zÀ-ÖØ-öø-ÿ]+(['\-\s][A-Za-zÀ-ÖØ-öø-ÿ]+)*$/
+    const nameRe = /^[A-Za-zÀ-ÖØ-öø-ÿ]+\.?(['\-\s][A-Za-zÀ-ÖØ-öø-ÿ]+\.?)*$/
     const e = {}
     const first = form.first_name.trim(), middle = form.middle_name.trim(), last = form.last_name.trim(), suffix = form.suffix.trim()
 
@@ -667,6 +690,10 @@ export default function WorkersPage() {
     if (!last) e.last_name = 'Last name is required.'
     else if (last.length < 2 || last.length > 50 || !nameRe.test(last)) e.last_name = 'Last name must be 2–50 letters (spaces, - and \' allowed).'
     if (suffix && !/^[A-Za-z.]{1,5}$/.test(suffix)) e.suffix = 'e.g. Jr., Sr., III'
+    if (form.birthdate) {
+      const bd = new Date(form.birthdate + 'T00:00:00')
+      if (isNaN(bd) || bd > new Date()) e.birthdate = 'Enter a valid birthdate.'
+    }
 
     const mobileErr = validateMobile(form.mobile === '+63' ? '' : form.mobile, true); if (mobileErr) e.mobile = mobileErr
     const phoneErr  = validatePhone(form.phone);                                       if (phoneErr)  e.phone = phoneErr
@@ -683,6 +710,18 @@ export default function WorkersPage() {
       const data = await apiPost('/api/workers/create.php', { ...form, phone: form.phone.trim() || null, type: 'worker', password: generatedPassword })
       if (!data.success) throw new Error(data.error)
 
+      // Save the uploaded license to the new worker (checked again on the server)
+      let licenseErr = null
+      if (license?.file && data.worker?.id) {
+        try {
+          const fd = new FormData()
+          fd.append('user_id', data.worker.id)
+          fd.append('document', license.file)
+          const lr = (await api.post('/api/licenses/create.php', fd, { headers: { 'Content-Type': 'multipart/form-data' } })).data
+          if (lr?.success === false) licenseErr = lr.error
+        } catch (err) { licenseErr = err?.response?.data?.error || 'The license was not saved.' }
+      }
+
       let emailOk = true
       try {
         const mailRes = await fetch('https://saddlebrown-swan-877763.hostingersite.com/backend/api/workers/send-welcome.php', {
@@ -694,9 +733,11 @@ export default function WorkersPage() {
         emailOk = mailData.email_sent !== false
       } catch (e) { console.warn('Worker email failed:', e); emailOk = false }
 
-      showToast(emailOk ? 'Worker added and login details emailed' : 'Worker added, but the email was not sent.', emailOk ? 'success' : 'error')
+      if (licenseErr) showToast(`Worker added, but the license was not saved: ${licenseErr} Upload it from the Licenses page.`, 'error')
+      else showToast(emailOk ? 'Worker added and login details emailed' : 'Worker added, but the email was not sent.', emailOk ? 'success' : 'error')
       setShowForm(false)
       setForm(EMPTY_FORM)
+      setLicense(null)
       load()
     } catch (err) { showToast(err.message || 'Failed to add worker.', 'error') }
     finally { setSaving(false) }
@@ -869,15 +910,19 @@ export default function WorkersPage() {
 
       {showForm && (
         <NewWorkerModal form={form} f={f} errors={errors} specializations={specializations} usernameSuggestions={usernameSuggestions}
-          saving={saving} onClose={closeForm} onSubmit={handleCreate} />
+          saving={saving} onClose={closeForm} onSubmit={handleCreate}
+          license={license} onLicense={applyLicense} onRemoveLicense={removeLicense} />
       )}
     </div>
   )
 }
 
 // ── Add worker modal ───────────────────────────────────────────
-function NewWorkerModal({ form, f, errors = {}, specializations, usernameSuggestions, saving, onClose, onSubmit }) {
-  useEscapeAndLock(onClose)
+function NewWorkerModal({ form, f, errors = {}, specializations, usernameSuggestions, saving, onClose, onSubmit, license, onLicense, onRemoveLicense }) {
+  const [scanning, setScanning] = useState(false)
+  useEscapeAndLock(useCallback(() => { if (!scanning) onClose() }, [scanning, onClose]))
+  const locked = k => !!license?.locked?.includes(k)
+  const lockCls = 'bg-slate-50 text-slate-700 cursor-not-allowed'
   const inpBase = 'w-full h-10 px-3 text-sm border rounded-lg bg-white text-slate-900 placeholder-slate-400 shadow-sm focus:outline-none focus:ring-2 transition-colors'
   const inp = k => `${inpBase} ${errors[k] ? 'border-red-300 focus:border-red-500 focus:ring-red-500/20' : 'border-slate-200 focus:border-emerald-500 focus:ring-emerald-500/20'}`
   const Err = ({ k }) => errors[k] ? <p className="text-xs text-red-600 mt-1.5">{errors[k]}</p> : null
@@ -908,12 +953,41 @@ function NewWorkerModal({ form, f, errors = {}, specializations, usernameSuggest
 
         <div className="px-6 py-6 overflow-y-auto flex-1 custom-scroll space-y-6">
           <div>
+            <Legend icon={ScanLine}>License{opt}</Legend>
+            <WorkerLicenseScan license={license} scanning={scanning} setScanning={setScanning} disabled={saving}
+              onScanned={onLicense} onRemove={onRemoveLicense} />
+          </div>
+
+          <div className="h-px bg-slate-100" />
+
+          <div>
             <Legend icon={Users}>Personal information</Legend>
+            {license?.locked?.length > 0 && (
+              <p className="-mt-1 mb-3 flex items-center gap-1.5 text-xs text-slate-500"><Lock size={12} {...ICON} />Filled from the license. Remove the license to type them yourself.</p>
+            )}
             <div className="grid grid-cols-6 gap-4">
-              <div className="col-span-6 sm:col-span-3"><label className={lbl}>First name{req}</label><input className={inp('first_name')} value={form.first_name} maxLength={50} onChange={e => f('first_name', e.target.value)} placeholder="Juan" autoFocus /><Err k="first_name" /></div>
-              <div className="col-span-6 sm:col-span-3"><label className={lbl}>Middle name{opt}</label><input className={inp('middle_name')} value={form.middle_name} maxLength={50} onChange={e => f('middle_name', e.target.value)} placeholder="Santos" /><Err k="middle_name" /></div>
-              <div className="col-span-4"><label className={lbl}>Last name{req}</label><input className={inp('last_name')} value={form.last_name} maxLength={50} onChange={e => f('last_name', e.target.value)} placeholder="Dela Cruz" /><Err k="last_name" /></div>
-              <div className="col-span-2"><label className={lbl}>Suffix{opt}</label><input className={inp('suffix')} value={form.suffix} maxLength={5} onChange={e => f('suffix', e.target.value)} placeholder="Jr." /><Err k="suffix" /></div>
+              <div className="col-span-6 sm:col-span-3"><label className={lbl}>First name{req}</label><input className={`${inp('first_name')} ${locked('first_name') ? lockCls : ''}`} readOnly={locked('first_name')} value={form.first_name} maxLength={50} onChange={e => f('first_name', e.target.value)} placeholder="Juan" /><Err k="first_name" /></div>
+              <div className="col-span-6 sm:col-span-3"><label className={lbl}>Middle name{opt}</label><input className={`${inp('middle_name')} ${locked('middle_name') ? lockCls : ''}`} readOnly={locked('middle_name')} value={form.middle_name} maxLength={50} onChange={e => f('middle_name', e.target.value)} placeholder="Santos" /><Err k="middle_name" /></div>
+              <div className="col-span-4"><label className={lbl}>Last name{req}</label><input className={`${inp('last_name')} ${locked('last_name') ? lockCls : ''}`} readOnly={locked('last_name')} value={form.last_name} maxLength={50} onChange={e => f('last_name', e.target.value)} placeholder="Dela Cruz" /><Err k="last_name" /></div>
+              <div className="col-span-2"><label className={lbl}>Suffix{opt}</label><input className={`${inp('suffix')} ${locked('suffix') ? lockCls : ''}`} readOnly={locked('suffix')} value={form.suffix} maxLength={5} onChange={e => f('suffix', e.target.value)} placeholder="Jr." /><Err k="suffix" /></div>
+              <div className="col-span-6 sm:col-span-3">
+                <label className={lbl}>Birthdate{opt}</label>
+                <input type="date" className={`${inp('birthdate')} ${locked('birthdate') ? lockCls : ''}`} readOnly={locked('birthdate')} value={form.birthdate}
+                  max={new Date().toISOString().slice(0, 10)} onChange={e => f('birthdate', e.target.value)} />
+                <Err k="birthdate" />
+              </div>
+              <div className="col-span-6 sm:col-span-3">
+                <label className={lbl}>Gender{opt}</label>
+                <div className="relative">
+                  <select className={`${inp('gender')} appearance-none pr-9 ${locked('gender') ? `${lockCls} pointer-events-none` : 'cursor-pointer'}`} value={form.gender}
+                    tabIndex={locked('gender') ? -1 : 0} aria-disabled={locked('gender')} onChange={e => f('gender', e.target.value)}>
+                    <option value="">Select</option>
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                  </select>
+                  <Chev />
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1010,8 +1084,8 @@ function NewWorkerModal({ form, f, errors = {}, specializations, usernameSuggest
             ? <p className="hidden sm:flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={14} {...ICON} />Fix {errorCount} field{errorCount === 1 ? '' : 's'} above to continue.</p>
             : <p className="hidden sm:block text-xs text-slate-500"><span className="text-red-500">*</span> Required fields</p>}
           <div className="flex gap-2 w-full sm:w-auto">
-            <button onClick={onClose} disabled={saving} className={`${btnSecondary} flex-1 sm:flex-none`}>Cancel</button>
-            <button onClick={onSubmit} disabled={saving} className={`${btnPrimary} flex-1 sm:flex-none`}>
+            <button onClick={onClose} disabled={saving || scanning} className={`${btnSecondary} flex-1 sm:flex-none`}>Cancel</button>
+            <button onClick={onSubmit} disabled={saving || scanning} className={`${btnPrimary} flex-1 sm:flex-none`}>
               {saving ? <RefreshCw size={16} className="animate-spin" /> : <Plus size={16} {...ICON} />}
               {saving ? 'Adding…' : 'Add worker'}
             </button>
@@ -1020,5 +1094,99 @@ function NewWorkerModal({ form, f, errors = {}, specializations, usernameSuggest
       </div>
     </div>,
     document.body
+  )
+}
+// ID cards are in capitals: JUAN DELA CRUZ → Juan Dela Cruz (III stays III)
+function titleCase(s) {
+  const t = String(s || '').trim()
+  if (!t) return ''
+  if (/^[ivx]+\.?$/i.test(t)) return t.toUpperCase()
+  return t.toLowerCase().replace(/(^|[\s\-'])([a-zà-öø-ÿ])/g, (m, a, b) => a + b.toUpperCase())
+}
+
+// ── License upload in Add worker: scanned by the AI, fills the worker's details ──
+function WorkerLicenseScan({ license, scanning, setScanning, disabled, onScanned, onRemove }) {
+  const [error, setError] = useState(null)
+  const [drag, setDrag] = useState(false)
+  const inputId = 'new-worker-license'
+
+  const pick = async file => {
+    setError(null)
+    if (!file) return
+    if (!['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) return setError('Upload a PDF, JPG or PNG file.')
+    if (file.size > 5 * 1024 * 1024) return setError('The file is too big. The limit is 5 MB.')
+    setScanning(true)
+    try {
+      const dataUrl = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(file) })
+      let res
+      try { res = await apiPost('/api/licenses/scan.php', { image: dataUrl, mime_type: file.type }) }
+      catch (e) { res = e?.response?.data || { success: false, error: e?.message } }
+      const v = res?.verification
+      if (!res?.success) throw new Error(res?.error || 'Could not read the license.')
+      if (v?.blocked) throw new Error(`License rejected: ${v.message}`)
+      onScanned(file, v)
+    } catch (e) { setError(e.message || 'Could not read the license.') }
+    setScanning(false)
+  }
+
+  if (license) {
+    const r = license.v?.read || {}
+    const rows = [
+      ['Document', r.document_type || license.v?.document_type],
+      ['ID number', r.id_number],
+      ['Name on ID', r.name],
+      ['Expiry', license.v?.is_perk || !r.expiry_date ? 'No expiry' : fmtDate(r.expiry_date)],
+    ].filter(([, v]) => v)
+    return (
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+        <div className="flex items-start gap-3">
+          <span className="w-9 h-9 rounded-lg bg-white ring-1 ring-emerald-200 text-emerald-600 flex items-center justify-center flex-shrink-0"><ShieldCheck size={17} {...ICON} /></span>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-slate-900 truncate">{license.file.name}</p>
+            <dl className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5">
+              {rows.map(([k, v]) => (
+                <div key={k} className="min-w-0"><dt className="text-[11px] text-slate-500">{k}</dt><dd className="text-sm text-slate-800 truncate">{v}</dd></div>
+              ))}
+            </dl>
+            {license.v?.status === 'review' && <p className="mt-2 text-xs text-amber-700">{license.v.message}</p>}
+          </div>
+          <button type="button" onClick={onRemove} disabled={disabled}
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-red-600 hover:border-red-200 flex-shrink-0">
+            <Trash2 size={14} {...ICON} />Remove
+          </button>
+        </div>
+        <p className="text-[11px] text-slate-500 mt-3">The license is saved to the worker’s account when you add them.</p>
+      </div>
+    )
+  }
+
+  return (
+    <div>
+      <label htmlFor={inputId}
+        onDragOver={e => { e.preventDefault(); if (!scanning) setDrag(true) }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={e => { e.preventDefault(); setDrag(false); if (!scanning) pick(e.dataTransfer.files?.[0]) }}
+        className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors
+          ${scanning ? 'border-emerald-300 bg-emerald-50/40 cursor-wait' : drag ? 'border-emerald-500 bg-emerald-50 cursor-pointer' : 'border-slate-200 bg-slate-50 hover:border-emerald-400 cursor-pointer'}`}>
+        <input id={inputId} type="file" accept="application/pdf,image/jpeg,image/png" className="sr-only" disabled={scanning || disabled}
+          onChange={e => { pick(e.target.files?.[0]); e.target.value = '' }} />
+        {scanning ? (
+          <>
+            <RefreshCw size={20} {...ICON} className="text-emerald-600 animate-spin" />
+            <span className="text-sm font-medium text-slate-700">Reading the license…</span>
+            <span className="text-xs text-slate-400">This takes a few seconds.</span>
+          </>
+        ) : (
+          <>
+            <Upload size={20} {...ICON} className="text-slate-400" />
+            <span className="text-sm text-slate-700">Drop the worker’s license here or <span className="font-semibold text-emerald-700">browse</span></span>
+            <span className="text-xs text-slate-400">PRC ID or TESDA NC II · PDF, JPG or PNG, up to 5 MB</span>
+          </>
+        )}
+      </label>
+      {error
+        ? <p className="mt-1.5 flex items-start gap-1.5 text-xs text-red-600"><AlertCircle size={13} {...ICON} className="mt-px flex-shrink-0" />{error}</p>
+        : <p className="mt-1.5 text-xs text-slate-500">Optional. The name, birthdate and gender are filled from the license. You can also skip this and let the worker upload it later.</p>}
+    </div>
   )
 }

@@ -244,6 +244,10 @@ function verifyLicense(string $base64, string $mime, ?array $user, string $enter
     $txt = fn($k) => mb_substr(trim((string)($d[$k] ?? '')), 0, 255);
     $result['read'] = [
         'name'           => $readName,
+        'first_name'     => mb_substr(trim((string)($d['first_name']  ?? '')), 0, 100),
+        'middle_name'    => mb_substr(trim((string)($d['middle_name'] ?? '')), 0, 100),
+        'last_name'      => mb_substr(trim((string)($d['last_name']   ?? '')), 0, 100),
+        'suffix'         => mb_substr(trim((string)($d['suffix']      ?? '')), 0, 20),
         'birthdate'      => laDate($d['birthdate'] ?? ''),
         'sex'            => laSex($d['sex'] ?? ''),
         'nationality'    => $txt('nationality'),

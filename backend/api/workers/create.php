@@ -35,6 +35,7 @@ $emailRegex    = '/^[^\s@]+@[^\s@]+\.[^\s@]+$/';
 $usernameRegex = '/^[a-zA-Z0-9_]{4,100}$/';
 
 $first    = trim($data['first_name']);
+$middle   = trim((string)($data['middle_name'] ?? ''));
 $last     = trim($data['last_name']);
 $username = trim($data['username']);
 $mobile   = trim($data['mobile']);
@@ -42,6 +43,18 @@ $email    = trim($data['email']);
 
 if (!preg_match($nameRegex, $first))       { http_response_code(422); echo json_encode(['error' => 'First name invalid.']); exit; }
 if (!preg_match($nameRegex, $last))        { http_response_code(422); echo json_encode(['error' => 'Last name invalid.']);  exit; }
+if ($middle !== '' && !preg_match($nameRegex, $middle)) { http_response_code(422); echo json_encode(['error' => 'Middle name invalid.']); exit; }
+
+// Birthdate and gender are optional (filled from the license when the admin uploads one)
+$birthdate = trim((string)($data['birthdate'] ?? ''));
+if ($birthdate !== '') {
+    $bd = DateTime::createFromFormat('!Y-m-d', $birthdate, new DateTimeZone('Asia/Manila'));
+    if (!$bd || $bd->format('Y-m-d') !== $birthdate || $bd > new DateTime('now', new DateTimeZone('Asia/Manila'))) {
+        http_response_code(422); echo json_encode(['error' => 'Birthdate invalid.']); exit;
+    }
+}
+$gender = strtolower(trim((string)($data['gender'] ?? '')));
+if ($gender !== '' && !in_array($gender, ['male', 'female'], true)) { http_response_code(422); echo json_encode(['error' => 'Gender invalid.']); exit; }
 if (!preg_match($mobileRegex, $mobile))    { http_response_code(422); echo json_encode(['error' => 'Mobile invalid.']);     exit; }
 if (!preg_match($emailRegex, $email))      { http_response_code(422); echo json_encode(['error' => 'Email invalid.']);      exit; }
 if (!preg_match($usernameRegex, $username)){ http_response_code(422); echo json_encode(['error' => 'Username invalid.']);   exit; }
@@ -73,15 +86,18 @@ try {
     // ── 7. Insert (user_code is set by the DB trigger) ───────
     $stmt = $pdo->prepare("
         INSERT INTO users
-            (type, first_name, last_name, suffix, username, email, password,
+            (type, first_name, middle_name, last_name, suffix, birthdate, gender, username, email, password,
              mobile, phone, address, specialization_id, status_id)
         VALUES
-            ('worker', :first_name, :last_name, :suffix, :username, :email, :password,
+            ('worker', :first_name, :middle_name, :last_name, :suffix, :birthdate, :gender, :username, :email, :password,
              :mobile, :phone, :address, :specialization_id, :status_id)
     ");
     $stmt->execute([
         ':first_name'        => $first,
+        ':middle_name'       => $middle !== '' ? $middle : null,
         ':last_name'         => $last,
+        ':birthdate'         => $birthdate !== '' ? $birthdate : null,
+        ':gender'            => $gender !== '' ? $gender : null,
         ':suffix'            => !empty(trim($data['suffix']  ?? '')) ? trim($data['suffix'])  : null,
         ':username'          => $username,
         ':email'             => $email,
@@ -97,7 +113,7 @@ try {
     $stmt2 = $pdo->prepare("
         SELECT u.id, u.user_code, u.user_code AS worker_code,
                TRIM(CONCAT(u.first_name, ' ', u.last_name, ' ', COALESCE(u.suffix, ''))) AS full_name,
-               u.first_name, u.last_name, u.suffix, u.username, u.email, u.mobile, u.phone, u.address,
+               u.first_name, u.middle_name, u.last_name, u.suffix, u.birthdate, u.gender, u.username, u.email, u.mobile, u.phone, u.address,
                u.specialization_id, sp.name AS specialization,
                u.status_id, s.label AS status, u.created_at, u.updated_at
         FROM users u
