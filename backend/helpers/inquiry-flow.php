@@ -374,7 +374,15 @@ function inquiryQuoteBlock(PDO $pdo, array $inq): ?string
 {
     if ((int)$inq['status_id'] !== INQ_STATUS_NEW) return 'This inquiry is already closed.';
     if (empty(trim((string)$inq['email']))) return 'This inquiry has no email address, so the quotation can’t be sent.';
-    // The quotation can be sent any time while the inquiry is New (with or without an ocular visit)
+    // The FIRST quotation can be sent any time while the inquiry is New.
+    // An UPDATED quotation only after the worker checked in at the ocular visit.
+    if ((int)$inq['quote_version'] > 0) {
+        $v = inqOcularVisit($pdo, (int)$inq['id']);
+        if (!$v) return 'Set the ocular visit first. The updated quotation can be sent after the worker checks in.';
+        if ((int)$v['status_id'] !== SV_COMPLETE && empty($v['checkin_at'])) {
+            return 'The updated quotation can be sent after the worker checks in at the ocular visit.';
+        }
+    }
     return null;
 }
 

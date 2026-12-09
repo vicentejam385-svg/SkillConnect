@@ -147,7 +147,8 @@ function StageBadge({ inquiry }) {
 }
 const ocularDone = inq => inq.ocular_status === 'Complete' || !!inq.ocular_checked_in
 /* The admin can send (or re-send) the quotation once the ocular visit happened */
-const canQuote = inq => inq.status === 'New' && !!inq.email   // any time while New, even before the ocular visit
+// First quotation: any time while New. Updated quotation: only after the worker checked in at the ocular visit.
+const canQuote = inq => inq.status === 'New' && !!inq.email && (!inq.quote_sent_at || ocularDone(inq))
 const fmtSlot = (a, b) => {
   const s = parsePH(a), e = parsePH(b)
   if (!s) return null
@@ -165,7 +166,9 @@ function nextStep(inq) {
     return 'Ocular visit done. Send the quotation (PDF).'
   }
   if (inq.stage === 'quotation') return 'Waiting for the client to answer the quotation.'
-  if (inq.stage === 'call_requested') return `Call the client${inq.mobile ? ` (${inq.mobile})` : ''}, then send an updated quotation.`
+  if (inq.stage === 'call_requested') return ocularDone(inq)
+    ? `Call the client${inq.mobile ? ` (${inq.mobile})` : ''}, then send an updated quotation.`
+    : `Call the client${inq.mobile ? ` (${inq.mobile})` : ''}. The updated quotation can be sent after the worker checks in at the ocular visit${inq.ocular_id ? '' : ' (set the schedule first)'}.`
   return null
 }
 
