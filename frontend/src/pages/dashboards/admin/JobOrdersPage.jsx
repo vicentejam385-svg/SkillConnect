@@ -1502,12 +1502,7 @@ function JobOrderModal({
 
           <div className="h-px bg-slate-100" />
 
-          {editTarget && (
-            <>
-              <ContractPanel jo={editTarget} showToast={showToast} />
-              <div className="h-px bg-slate-100" />
-            </>
-          )}
+
 
           {editTarget && [21, 22].includes(savedId) && (
             <>
