@@ -127,7 +127,7 @@ const EMPTY_FORM = {
   description: '', reason: '',
 }
 
-function InquiryForm({ initialReason = '', onSuccess }) {
+function InquiryForm({ initialReason = '', onSuccess, onDirtyChange }) {
   const navigate = useNavigate()
   const [apiCode, setApiCode] = useState('')   // 'open_inquiry' | 'has_account' | ''
   const msgRef = useRef(null)
@@ -143,6 +143,16 @@ function InquiryForm({ initialReason = '', onSuccess }) {
 
   // The message only shows right after a send was refused: once the customer edits the form, hide it
   useEffect(() => { setApiError(''); setApiCode('') }, [form])
+
+  // Tell the popup whether the customer has typed anything (so closing can ask first)
+  const startReason = REASONS.includes(initialReason) ? initialReason : ''
+  useEffect(() => {
+    const typed = ['first_name', 'middle_name', 'last_name', 'suffix', 'email', 'city', 'barangay', 'house_street', 'description']
+      .some(k => String(form[k] || '').trim() !== '')
+      || form.mobile !== '+63'
+      || form.reason !== startReason
+    onDirtyChange?.(typed)
+  }, [form, startReason, onDirtyChange])
 
   const f = (key, val) => { setForm(p => ({ ...p, [key]: val })); setErrors(e => ({ ...e, [key]: undefined })) }
 
@@ -200,6 +210,7 @@ function InquiryForm({ initialReason = '', onSuccess }) {
       })
       const data = await res.json()
       if (!data.success) { setApiCode(data.code || ''); throw new Error(data.error) }
+      onDirtyChange?.(false)
       setForm(EMPTY_FORM)
       onSuccess?.()
     } catch (err) {
@@ -443,13 +454,29 @@ function ServicesSection({ onInquire }) {
 /* ── Inquiry popup: bottom sheet on phones, centered on desktop ── */
 function InquiryModal({ onClose, service }) {
   const [done, setDone] = useState(false)
+  const [confirmClose, setConfirmClose] = useState(false)   // "Discard your inquiry?" is showing
+  const dirtyRef = useRef(false)                             // the customer typed something
+  const confirmRef = useRef(false)
+  confirmRef.current = confirmClose
+  const setDirty = useCallback(v => { dirtyRef.current = v }, [])
+
+  // X, clicking outside or Esc: ask first when something was typed
+  const requestClose = useCallback(() => {
+    if (dirtyRef.current) setConfirmClose(true)
+    else onClose()
+  }, [onClose])
+
   useEffect(() => {
-    const onKey = e => e.key === 'Escape' && onClose()
+    const onKey = e => {
+      if (e.key !== 'Escape') return
+      if (confirmRef.current) setConfirmClose(false)   // Esc on the question = keep editing
+      else requestClose()
+    }
     document.addEventListener('keydown', onKey)
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev }
-  }, [onClose])
+  }, [requestClose])
 
   if (done) return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
@@ -487,7 +514,7 @@ function InquiryModal({ onClose, service }) {
 
   return (
     <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4">
-      <div className="lp-fade absolute inset-0 bg-slate-950/50 backdrop-blur-[2px]" onClick={onClose} />
+      <div className="lp-fade absolute inset-0 bg-slate-950/50 backdrop-blur-[2px]" onClick={requestClose} />
       <div role="dialog" aria-modal="true" aria-label="Submit an inquiry"
         className="lp-sheet relative w-full sm:max-w-2xl max-h-[92vh] bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden">
         <div className="sm:hidden mx-auto mt-2.5 w-10 h-1.5 rounded-full bg-slate-200" />
@@ -499,14 +526,36 @@ function InquiryModal({ onClose, service }) {
               <p className="text-sm text-slate-500 mt-0.5">{service ? <>About <span className="font-medium text-emerald-700">{service}</span>. We reply within one business day.</> : 'Tell us about your project. We reply within one business day.'}</p>
             </div>
           </div>
-          <button onClick={onClose} aria-label="Close" className="p-2 -mr-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors">
+          <button onClick={requestClose} aria-label="Close" className="p-2 -mr-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors">
             <X size={20} {...ICON} />
           </button>
         </div>
         <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-6">
-          <InquiryForm initialReason={service} onSuccess={() => setDone(true)} />
+          <InquiryForm initialReason={service} onSuccess={() => setDone(true)} onDirtyChange={setDirty} />
         </div>
       </div>
+
+      {confirmClose && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+          <div className="lp-fade absolute inset-0 bg-slate-950/40" onClick={() => setConfirmClose(false)} />
+          <div role="alertdialog" aria-modal="true" aria-labelledby="inq-discard-title" aria-describedby="inq-discard-text"
+            className="lp-sheet relative w-full max-w-sm bg-white rounded-2xl shadow-2xl p-6">
+            <span className="w-11 h-11 rounded-xl bg-amber-50 ring-1 ring-amber-100 text-amber-600 flex items-center justify-center"><AlertCircle size={20} {...ICON} /></span>
+            <h4 id="inq-discard-title" className="mt-4 text-base font-semibold text-slate-900">Discard your inquiry?</h4>
+            <p id="inq-discard-text" className="mt-1.5 text-sm text-slate-600">The details you entered will be lost.</p>
+            <div className="mt-6 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button onClick={onClose}
+                className="h-10 px-4 rounded-lg border border-slate-200 bg-white text-sm font-semibold text-red-600 hover:bg-red-50 hover:border-red-200 transition-colors">
+                Discard
+              </button>
+              <button onClick={() => setConfirmClose(false)} autoFocus
+                className="h-10 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2">
+                Keep editing
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
