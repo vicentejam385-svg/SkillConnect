@@ -16,6 +16,7 @@ const API  = `${HOST}/backend/api`
 // Skeleton stays visible at least this long (ms). Set to 0 to show data as soon as it arrives.
 const MIN_SKELETON_MS = 1000
 const JOB_PER_PAGE = 3
+const MAX_PHOTOS_PER_DAY = 4   // must match JO_PHOTOS_PER_DAY in backend/api/job-orders/upload-progress.php
 
 // ── Local styles ───────────────────────────────────────────────
 const styles = `
@@ -339,6 +340,12 @@ export default function MyJobOrders() {
       .finally(() => setMapLoading(false))
   }
 
+  // Closing the progress window frees the photo previews
+  const closeProgress = () => {
+    (progressJob?._photos || []).forEach(p => URL.revokeObjectURL(p.url))
+    setProgressJob(null); setPhotoError(null)
+  }
+
   const openProgress = async (jo, pct) => {
     setProgressVal(pct)
     setProgressJob(jo)
@@ -353,16 +360,32 @@ export default function MyJobOrders() {
   }
 
   const MAX_SIZE_MB = 5 // must match JO_PHOTO_MAX_BYTES in backend/helpers/job-order-photos.php
-  const pickPhoto = (f) => {
-    if (!f) return false
-    if (!f.type.startsWith('image/')) { setPhotoError('Only image files (JPG, PNG) are allowed.'); return false }
-    if (f.size > MAX_SIZE_MB * 1024 * 1024) {
-      setPhotoError(`Photo must be under ${MAX_SIZE_MB}MB. Your file is ${(f.size / 1024 / 1024).toFixed(2)}MB.`)
-      return false
+  // Several photos can be picked at once (up to what is left for today)
+  const pickPhotos = (fileList) => {
+    const files = Array.from(fileList || [])
+    if (!files.length) return
+    const chosen = progressJob?._photos || []
+    const room = MAX_PHOTOS_PER_DAY - todayCount - chosen.length
+    if (room <= 0) { setPhotoError(`You can upload up to ${MAX_PHOTOS_PER_DAY} photos a day.`); return }
+    const ok = [], problems = []
+    for (const f of files) {
+      if (!['image/jpeg', 'image/png'].includes(f.type)) { problems.push(`${f.name}: only JPG or PNG.`); continue }
+      if (f.size > MAX_SIZE_MB * 1024 * 1024) { problems.push(`${f.name} is ${(f.size / 1024 / 1024).toFixed(2)}MB (limit ${MAX_SIZE_MB}MB).`); continue }
+      ok.push(f)
     }
+    if (ok.length > room) problems.push(`Only ${room} more photo${room === 1 ? '' : 's'} can be added today. The extra ones were left out.`)
+    const add = ok.slice(0, room).map(f => ({ file: f, url: URL.createObjectURL(f) }))
+    setPhotoError(problems.length ? problems.join(' ') : null)
+    if (add.length) setProgressJob(prev => ({ ...prev, _photos: [...(prev._photos || []), ...add] }))
+  }
+  const removePhoto = (i) => {
+    setProgressJob(prev => {
+      const list = [...(prev._photos || [])]
+      const [gone] = list.splice(i, 1)
+      if (gone) URL.revokeObjectURL(gone.url)
+      return { ...prev, _photos: list }
+    })
     setPhotoError(null)
-    setProgressJob(prev => ({ ...prev, _photo: f, _photoDate: todayStr() }))
-    return true
   }
 
   const saveProgress = async () => {
@@ -371,16 +394,13 @@ export default function MyJobOrders() {
     try {
       const token = JSON.parse(localStorage.getItem('sc_user'))?.token
 
-      // Upload photo if present
-      if (progressJob._photo) {
-        if (progressJob._photo.size > MAX_SIZE_MB * 1024 * 1024) {
-          setPhotoError(`Photo must be under ${MAX_SIZE_MB}MB. Your file is ${(progressJob._photo.size / 1024 / 1024).toFixed(2)}MB.`)
-          setSaving(false)
-          return
-        }
-        setPhotoError(null)
+      // Upload the chosen photos one after another (the server allows up to 4 a day)
+      const photos = progressJob._photos || []
+      let uploaded = 0
+      setPhotoError(null)
+      for (const p of photos) {
         const formData = new FormData()
-        formData.append('photo', progressJob._photo)
+        formData.append('photo', p.file)
         formData.append('job_order_id', progressJob.id)
         formData.append('upload_date', todayStr())
         const upRes  = await fetch(`${API}/job-orders/upload-progress.php`, {
@@ -390,13 +410,24 @@ export default function MyJobOrders() {
         })
         const upData = await upRes.json().catch(() => ({}))
         if (!upRes.ok || !upData.success) {
-          // e.g. "File size exceeds the limit of 1MB." or "already uploaded today"
-          setPhotoError(upData.error || 'Upload failed. Please try again.')
+          // Keep the photos that were not sent so the worker can try again
+          setProgressJob(prev => ({ ...prev, _photos: (prev._photos || []).slice(uploaded) }))
+          const photoRes = await fetch(`${API}/job-orders/get-progress.php?job_order_id=${progressJob.id}`, { headers: { Authorization: `Bearer ${token}` } })
+          const photoData = await photoRes.json().catch(() => ({}))
+          if (photoData.success) {
+            setJobPhotos(prev => ({ ...prev, [progressJob.id]: photoData.photos || [] }))
+            setProgressPhotos(photoData.photos || [])
+          }
+          setPhotoError((uploaded ? `${uploaded} photo${uploaded === 1 ? '' : 's'} uploaded. ` : '') + (upData.error || 'Upload failed. Please try again.'))
+          if (upData.started || startedMsg) loadJobs().catch(() => {})
           setSaving(false)
           return
         }
-        if (upData.started) startedMsg = 'Photo uploaded. Your job is now In Progress.'
+        URL.revokeObjectURL(p.url)
+        uploaded++
+        if (upData.started) startedMsg = 'Your job is now In Progress.'
       }
+      if (uploaded) startedMsg = `${uploaded} photo${uploaded === 1 ? '' : 's'} uploaded.` + (startedMsg ? ' ' + startedMsg : '')
 
       // Refresh photos for this job so progress updates immediately
       const photoRes = await fetch(`${API}/job-orders/get-progress.php?job_order_id=${progressJob.id}`, { headers: { Authorization: `Bearer ${token}` } })
@@ -408,7 +439,7 @@ export default function MyJobOrders() {
 
       setProgressJob(null)
       setToast({ type: 'success', msg: startedMsg || 'Progress saved' })
-      if (startedMsg) loadJobs().catch(() => {})
+      if (uploaded) loadJobs().catch(() => {})
     } catch (err) {
       setToast({ type: 'error', msg: 'Could not save progress: ' + err.message })
     } finally {
@@ -422,14 +453,17 @@ export default function MyJobOrders() {
   const pEnd   = progressJob?.end_date?.slice(0, 10)
   const openStatus = ['Scheduled', 'In Progress'].includes(progressJob?.status)
   const notStarted = !!(pStart && today < pStart)
-  const uploadedToday = (progressPhotos || []).some(p => String(p.upload_date).slice(0, 10) === today)
+  const todayCount = (progressPhotos || []).filter(p => String(p.upload_date).slice(0, 10) === today).length
+  const chosenCount = (progressJob?._photos || []).length
+  const leftToday = Math.max(0, MAX_PHOTOS_PER_DAY - todayCount - chosenCount)
+  const uploadedToday = todayCount >= MAX_PHOTOS_PER_DAY
   const withinRange = !!(pStart && openStatus && !notStarted && !progressJob?.finished_at)
-  const alreadyUploaded = uploadedToday
-  const blocked = !withinRange || alreadyUploaded
+  const blocked = !withinRange || uploadedToday
+  const pickBlocked = blocked || leftToday === 0
   const blockReason = !openStatus ? 'Photos can only be uploaded while the job is Scheduled or In Progress.'
     : progressJob?.finished_at ? 'You marked this job as finished. Wait for the customer to confirm.'
     : notStarted ? `Uploads start on ${fmtDate(pStart)}.`
-    : uploadedToday ? 'You already uploaded today’s photo. Come back tomorrow.'
+    : uploadedToday ? `You already uploaded ${MAX_PHOTOS_PER_DAY} photos today. Come back tomorrow.`
     : null
 
   const totalJobPages = Math.ceil(jobs.length / JOB_PER_PAGE)
@@ -446,7 +480,7 @@ export default function MyJobOrders() {
       <div className="sc-rise flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-[30px] leading-tight font-semibold text-slate-900 tracking-tight">Job orders</h1>
-          <p className="text-sm text-slate-500 mt-1">Jobs assigned to you. Upload one photo a day to track progress.</p>
+          <p className="text-sm text-slate-500 mt-1">Jobs assigned to you. Upload up to {MAX_PHOTOS_PER_DAY} photos a day to track progress.</p>
         </div>
       </div>
 
@@ -631,7 +665,7 @@ export default function MyJobOrders() {
       {/* ── Update Progress Modal ── */}
       {progressJob && (
         <Modal>
-          <ModalHeader job={progressJob} onClose={() => { setProgressJob(null); setPhotoError(null) }} />
+          <ModalHeader job={progressJob} onClose={closeProgress} />
 
           <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
             {/* Current progress */}
@@ -648,8 +682,8 @@ export default function MyJobOrders() {
             {/* Photo upload */}
             <div>
               <div className="flex items-center justify-between mb-2.5">
-                <p className="text-sm font-semibold text-slate-900">Progress photo</p>
-                <span className="text-[11px] text-slate-400">JPG or PNG, up to {MAX_SIZE_MB}MB</span>
+                <p className="text-sm font-semibold text-slate-900">Progress photos</p>
+                <span className="text-[11px] text-slate-400">JPG or PNG, up to {MAX_SIZE_MB}MB each</span>
               </div>
 
               {blockReason && (
@@ -663,38 +697,50 @@ export default function MyJobOrders() {
               )}
 
               <div
-                onDragOver={e => { if (!blocked) { e.preventDefault(); setDragOver(true) } }}
+                onDragOver={e => { if (!pickBlocked) { e.preventDefault(); setDragOver(true) } }}
                 onDragLeave={() => setDragOver(false)}
-                onDrop={e => { e.preventDefault(); setDragOver(false); if (blocked) return; pickPhoto(e.dataTransfer.files[0]) }}
-                onClick={() => { if (!blocked) document.getElementById('progress-photo-input').click() }}
-                className={`rounded-xl border-2 border-dashed p-7 text-center transition-all duration-200
+                onDrop={e => { e.preventDefault(); setDragOver(false); if (pickBlocked) return; pickPhotos(e.dataTransfer.files) }}
+                onClick={() => { if (!pickBlocked && !saving) document.getElementById('progress-photo-input').click() }}
+                className={`rounded-xl border-2 border-dashed text-center transition-all duration-200 ${chosenCount ? 'p-4' : 'p-7'}
                   ${dragOver ? 'sc-drop-on' : ''}
                   ${blocked ? 'border-slate-200 bg-slate-50 cursor-not-allowed opacity-60'
+                    : pickBlocked ? 'border-emerald-200 bg-emerald-50/30'
                     : 'border-slate-300 hover:border-emerald-400 hover:bg-emerald-50/40 cursor-pointer group'}`}>
                 <input
                   id="progress-photo-input"
                   type="file"
+                  multiple
                   className="hidden"
                   accept=".jpg,.jpeg,.png"
-                  onChange={e => { if (!pickPhoto(e.target.files[0] || null)) e.target.value = '' }}
+                  onChange={e => { pickPhotos(e.target.files); e.target.value = '' }}
                 />
-                {progressJob._photo ? (
-                  <div className="sc-modal inline-flex items-center gap-2.5 rounded-lg bg-white ring-1 ring-emerald-200 px-3 py-2">
-                    <span className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center"><FileText size={16} {...ICON} /></span>
-                    <div className="text-left min-w-0">
-                      <p className="text-[13px] font-medium text-slate-800 truncate max-w-[220px]">{progressJob._photo.name}</p>
-                      <p className="text-[11px] text-slate-400">{(progressJob._photo.size / 1024 / 1024).toFixed(2)} MB</p>
+                {chosenCount > 0 ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      {progressJob._photos.map((p, i) => (
+                        <div key={p.url} className="sc-modal relative rounded-lg overflow-hidden border border-emerald-200 bg-white">
+                          <img src={p.url} alt={p.file.name} className="w-full h-24 object-cover" />
+                          <span className="absolute bottom-1 left-1 right-8 px-1.5 py-0.5 rounded bg-slate-900/60 text-[10px] text-white truncate text-left">{p.file.name}</span>
+                          <button onClick={e => { e.stopPropagation(); removePhoto(i) }} disabled={saving}
+                            aria-label={`Remove ${p.file.name}`} className="absolute top-1 right-1 w-6 h-6 rounded-md bg-white/90 flex items-center justify-center text-slate-500 hover:text-red-600 shadow-sm">
+                            <X size={13} {...ICON} />
+                          </button>
+                        </div>
+                      ))}
                     </div>
-                    <button onClick={e => { e.stopPropagation(); setProgressJob(prev => ({ ...prev, _photo: null })) }}
-                      aria-label="Remove photo" className="w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors">
-                      <X size={14} {...ICON} />
-                    </button>
+                    <p className="text-xs text-slate-500">
+                      {chosenCount} selected · {leftToday > 0 ? <>you can add {leftToday} more. <span className="text-emerald-700 font-semibold">Add photos</span></> : `that’s the most for today (${MAX_PHOTOS_PER_DAY}).`}
+                    </p>
                   </div>
                 ) : (
                   <>
                     <span className="mx-auto w-11 h-11 rounded-full bg-slate-100 text-slate-400 group-hover:bg-emerald-100 group-hover:text-emerald-600 group-hover:-translate-y-1 flex items-center justify-center transition-all duration-300"><Upload size={20} {...ICON} /></span>
-                    <p className="mt-3 text-sm text-slate-600">Drop a photo here or <span className="text-emerald-700 font-semibold">browse</span></p>
-                    <p className="text-xs text-slate-400 mt-1">One photo per day counts toward progress</p>
+                    <p className="mt-3 text-sm text-slate-600">Drop photos here or <span className="text-emerald-700 font-semibold">browse</span></p>
+                    <p className="text-xs text-slate-400 mt-1">
+                      {todayCount > 0 && !blocked
+                        ? `You uploaded ${todayCount} today. You can add ${MAX_PHOTOS_PER_DAY - todayCount} more.`
+                        : `Up to ${MAX_PHOTOS_PER_DAY} photos a day. Each day with photos counts toward progress.`}
+                    </p>
                   </>
                 )}
               </div>
@@ -731,14 +777,14 @@ export default function MyJobOrders() {
 
           {/* Actions */}
           <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex gap-3 justify-end">
-            <button onClick={() => { setProgressJob(null); setPhotoError(null) }} disabled={saving}
+            <button onClick={closeProgress} disabled={saving}
               className="h-9 px-4 rounded-lg border border-slate-200 bg-white text-[13px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 active:scale-[.97] transition-all">
               Close
             </button>
             <button onClick={saveProgress} disabled={saving}
               className="inline-flex items-center justify-center gap-2 h-9 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white text-[13px] font-semibold shadow-[0_6px_14px_-6px_rgba(5,150,105,.7)] active:scale-[.97] transition-all">
               {saving && <RefreshCw size={14} {...ICON} className="animate-spin" />}
-              {saving ? 'Saving…' : 'Save progress'}
+              {saving ? 'Uploading…' : chosenCount > 1 ? `Upload ${chosenCount} photos` : 'Save progress'}
             </button>
           </div>
         </Modal>

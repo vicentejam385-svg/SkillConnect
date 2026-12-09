@@ -1,6 +1,7 @@
 <?php
 // backend/api/job-orders/upload-progress.php
-// The assigned worker uploads one progress photo per day.
+// The assigned worker uploads progress photos: up to JO_PHOTOS_PER_DAY a day.
+// (The app sends the photos the worker picked one after another.)
 // The first photo on a Scheduled job moves it to In Progress.
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
@@ -11,6 +12,9 @@ require_once __DIR__ . '/../../helpers/job-order-photos.php';
 
 handleCors();
 header('Content-Type: application/json');
+
+// Must match MAX_PHOTOS_PER_DAY in frontend MyJobOrders.jsx
+const JO_PHOTOS_PER_DAY = 4;
 
 function uploadFail(string $msg, int $code = 422): never
 {
@@ -48,22 +52,26 @@ if (empty($jo['start_date']) || $today < $jo['start_date']) {
     uploadFail('Uploads start on the start date (' . date('M j, Y', strtotime((string)$jo['start_date'])) . ').');
 }
 
-// One photo per day
+// Up to JO_PHOTOS_PER_DAY photos a day
 $check = $pdo->prepare("SELECT COUNT(*) FROM job_order_progress_photos WHERE job_order_id = ? AND upload_date = ?");
 $check->execute([$jobOrderId, $today]);
-if ((int)$check->fetchColumn() > 0) uploadFail('A photo has already been uploaded today for this job order.');
+$todayCount = (int)$check->fetchColumn();
+if ($todayCount >= JO_PHOTOS_PER_DAY) {
+    uploadFail('You already uploaded ' . JO_PHOTOS_PER_DAY . ' photos today for this job order. Come back tomorrow.');
+}
 
 $saved = jobOrderSaveUploadedPhoto($jobOrderId, $today);
 if (!$saved['ok']) uploadFail($saved['error'], $saved['code']);
 
 $pdo->prepare("INSERT INTO job_order_progress_photos (job_order_id, file_path, upload_date) VALUES (?, ?, ?)")
     ->execute([$jobOrderId, $saved['path'], $today]);
+$todayCount++;
 
 $code = $jo['job_order_code'] ?: ('#' . $jobOrderId);
 auditLog(array_merge(auditActor($auth), [
     'action'       => 'CREATE',
     'module'       => 'Job Orders',
-    'description'  => 'Uploaded a progress photo for job order ' . $code . ' (' . $today . ')',
+    'description'  => 'Uploaded a progress photo for job order ' . $code . ' (' . $today . ', ' . $todayCount . ' of ' . JO_PHOTOS_PER_DAY . ' today)',
     'target_type'  => 'job_order',
     'target_id'    => $jobOrderId,
     'target_label' => $code,
@@ -82,8 +90,10 @@ if ($status === JO_STATUS_SCHEDULED) {
 }
 
 echo json_encode([
-    'success'   => true,
-    'message'   => $started ? 'Photo uploaded. The job is now In Progress.' : 'Progress photo uploaded.',
-    'file_path' => $saved['path'],
-    'started'   => $started,
+    'success'     => true,
+    'message'     => $started ? 'Photo uploaded. The job is now In Progress.' : 'Progress photo uploaded.',
+    'file_path'   => $saved['path'],
+    'started'     => $started,
+    'today_count' => $todayCount,
+    'today_left'  => JO_PHOTOS_PER_DAY - $todayCount,
 ]);
