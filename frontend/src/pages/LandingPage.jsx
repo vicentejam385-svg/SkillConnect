@@ -464,7 +464,7 @@ function InquiryModal({ onClose, service }) {
         </div>
         <h3 id="inq-done-title" className="mt-5 text-xl sm:text-2xl font-semibold text-slate-900">Inquiry submitted</h3>
         <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-          Thank you! We received your inquiry and sent a confirmation to your email and mobile number. Our team will get back to you within one business day.
+          Thank you! We received your inquiry and sent the details to your email and mobile number. Our team will contact you within one business day to set a schedule for the ocular visit.
         </p>
         <div className="mt-5 rounded-2xl bg-slate-50 ring-1 ring-slate-200 p-4 text-left">
           <p className="text-sm font-medium text-slate-900">If you have any concerns, kindly contact us:</p>
