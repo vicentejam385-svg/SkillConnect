@@ -230,7 +230,7 @@ function inquiryVisitNotice(PDO $pdo, int $visitId, string $kind): void
             $lines   = [
                 $moved
                     ? 'The date of your ocular visit changed. Here is the new schedule.'
-                    : 'Thank you for confirming your inquiry. We scheduled an <strong>ocular visit</strong>: our worker will check the site so we can prepare your quotation.',
+                    : 'We scheduled an <strong>ocular visit</strong> for your inquiry: our worker will check the site so we can prepare your quotation.',
                 'Please make sure someone can let our worker in. If the date doesn’t work for you, reply to this email or call us at (02) 8667-0848.',
             ];
             $sms = 'SkillConnect: Hi ' . mb_substr($name, 0, 15) . ', your ocular visit for ' . $code . ($moved ? ' moved to ' : ' is on ')
@@ -299,6 +299,54 @@ function inquiryStartOcular(PDO $pdo, int $inquiryId, bool $byClient = true, ?ar
         error_log('[inquiry-flow] start ocular failed for inquiry ' . $inquiryId . ': ' . $e->getMessage());
         return ['ok' => false, 'reason' => 'error'];
     }
+}
+
+/**
+ * Admin "Set schedule": book the ocular visit of an inquiry on the date and time the admin picked,
+ * optionally with a worker, and email + SMS the client. The inquiry stays New (stage = ocular).
+ * $start / $end: 'Y-m-d H:i:s' (Manila). Returns ['ok' => true, 'visit_id'] or ['ok' => false, 'error' => '...'].
+ */
+function inquiryScheduleOcular(PDO $pdo, int $inquiryId, string $start, string $end, ?int $workerId, array $actor): array
+{
+    $inq = inqLoad($pdo, $inquiryId);
+    if (!$inq) return ['ok' => false, 'error' => 'Inquiry not found.'];
+    if ((int)$inq['status_id'] !== INQ_STATUS_NEW) return ['ok' => false, 'error' => 'This inquiry is already closed.'];
+    if (inqOcularVisit($pdo, $inquiryId)) return ['ok' => false, 'error' => 'This inquiry already has an ocular visit. Change it in Site visits.'];
+    if ($err = svCheckSlot($start, $end)) return ['ok' => false, 'error' => $err];
+    if (!DEMO_MODE && substr($start, 0, 10) < svTomorrow()) return ['ok' => false, 'error' => 'Pick a date from tomorrow onwards.'];
+
+    if ($workerId) {
+        if ($err = svCheckWorker($pdo, svInquiryAsJob($pdo, $inquiryId), 'ocular', $workerId)) return ['ok' => false, 'error' => $err];
+        if ($clash = svWorkerClash($pdo, $workerId, $start, $end)) return ['ok' => false, 'error' => 'This worker already has visit ' . $clash . ' at that time.'];
+    }
+
+    $now = jobOrderNow();
+    $pdo->prepare(
+        "INSERT INTO schedules (worker_user_id, client_user_id, job_order_id, inquiry_id, visit_type, start_time, end_time, description,
+                                status_id, prop_turn, prop_round, prop_customer_ok, prop_worker_ok, prop_at, auto_created)
+         VALUES (?, ?, NULL, ?, 'ocular', ?, ?, ?, ?, NULL, 0, 1, 1, ?, 0)"
+    )->execute([$workerId ?: null, $inq['user_id'] ?: null, $inquiryId, $start, $end,
+                'Ocular inspection for inquiry ' . inqCode($inq) . ' (' . $inq['reason'] . ').', SV_SCHEDULED, $now]);
+    $visitId = (int)$pdo->lastInsertId();
+    svLogProposal($pdo, $visitId, 'admin', 'final', $start, $end, (int)($actor['actor_user_id'] ?? 0) ?: null);
+    $pdo->prepare("UPDATE inquiries SET stage = 'ocular' WHERE id = ?")->execute([$inquiryId]);
+
+    auditLog(array_merge($actor, [
+        'action'       => 'CREATE',
+        'module'       => 'Schedules',
+        'description'  => 'Set the ocular visit of inquiry ' . inqCode($inq) . ' on ' . svFmtSlot($start, $end),
+        'target_type'  => 'inquiry',
+        'target_id'    => $inquiryId,
+        'target_label' => inqCode($inq) . ' — ' . inqName($inq),
+        'new_values'   => ['stage' => 'ocular', 'visit' => svFmtSlot($start, $end), 'worker_user_id' => $workerId ?: null],
+        'status'       => 'success',
+    ]));
+
+    inquiryVisitNotice($pdo, $visitId, 'booked');   // email + SMS to the client
+    if ($workerId) {
+        svNotify($pdo, $visitId, 'site_visit', 'Ocular inspection: ' . inqCode($inq), 'You are scheduled to check this site before the quotation is sent.');
+    }
+    return ['ok' => true, 'visit_id' => $visitId];
 }
 
 /** Inquiry closed (Lost): cancel its open ocular visit and tell the worker. */

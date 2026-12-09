@@ -6,9 +6,10 @@ import {
   ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown,
   Mail, Smartphone, MapPin, Copy, Check, Loader2, MessageSquareText,
   Info, MoreHorizontal, ArrowUp, ArrowDown, ArrowUpDown, Send, RefreshCw, CheckCircle, Store, ThumbsUp, Ban, Hourglass, MessageSquare, AlertTriangle,
-  FileText, CalendarCheck, PhoneCall, Upload,
+  FileText, CalendarCheck, PhoneCall, Upload, CalendarPlus, HardHat,
 } from 'lucide-react'
 import api, { apiGet, apiPost, apiPut } from '../../../utils/api'
+import { DEMO_MODE } from '../../../utils/demo'
 import { createPortal } from 'react-dom'
 import { useAutoRefresh } from '../../../utils/useAutoRefresh'
 
@@ -155,9 +156,10 @@ const fmtSlot = (a, b) => {
 /* What the admin should do next */
 function nextStep(inq) {
   if (inq.status !== 'New') return null
-  if (inq.stage === 'awaiting_reply' || (!inq.stage && inq.source !== 'walk_in')) return 'Waiting for the client to answer the first email.'
+  // Older inquiries whose email still has the Yes / No buttons
+  if (inq.stage === 'awaiting_reply' && inq.respond_expires_at && !inq.customer_answer) return 'Waiting for the client to answer the first email.'
+  if (!inq.ocular_id && (!inq.stage || inq.stage === 'awaiting_reply' || inq.stage === 'ocular')) return 'Set the ocular visit: … → Set schedule.'
   if (inq.stage === 'ocular') {
-    if (!inq.ocular_id) return 'Book the ocular visit in Site visits.'
     if (!inq.ocular_worker) return 'Assign a worker to the ocular visit in Site visits.'
     if (!ocularDone(inq)) return 'Waiting for the ocular visit. The worker checks in at the site.'
     return 'Ocular visit done. Send the quotation (PDF).'
@@ -357,6 +359,7 @@ function InquiryDetails({ inquiry, onClose, codeOf, onQuote }) {
   const answer = inquiry.source === 'walk_in' ? null
     : inquiry.customer_answer === 'proceed' ? 'Yes, wants to proceed'
     : inquiry.customer_answer === 'cancel'  ? 'No, cancelled the inquiry'
+    : !inquiry.respond_expires_at ? (inquiry.email_status === 'sent' ? 'Sent' : inquiry.email_status === 'failed' ? 'Not sent (failed)' : null)
     : inquiry.email_status === 'sent' ? 'No answer yet' : 'Email was not sent (use “Resend email”)'
   const rows = [
     ['Inquiry no.',     inquiry.inquiry_code],
@@ -482,8 +485,9 @@ function ConfirmStatus({ inquiry, type, busy, onCancel, onConfirm }) {
 
 const isOpen = inq => inq.status !== 'Won' && inq.status !== 'Lost'
 const cancelledByCustomer = inq => inq.customer_answer === 'cancel'
-/* Online inquiries wait for the customer's answer in the email. Walk-in inquiries are not affected. */
-const needsAnswer = inq => inq.source !== 'walk_in' && !inq.customer_answer
+/* Older online inquiries (email with Yes / No buttons) wait for the customer's answer. New ones don't. */
+const canSchedule = inq => inq.status === 'New' && !inq.ocular_id && !cancelledByCustomer(inq)
+const needsAnswer = inq => inq.source !== 'walk_in' && !inq.customer_answer && !!inq.respond_expires_at   // only older emails with buttons
 const linkExpired = inq => !!inq.respond_expires_at && parsePH(inq.respond_expires_at) < new Date()
 /* Why "Mark as won" is locked (null = allowed) */
 const wonLockReason = inq => cancelledByCustomer(inq) ? 'Cancelled'
@@ -493,7 +497,7 @@ const wonLockReason = inq => cancelledByCustomer(inq) ? 'Cancelled'
 const lostLockReason = inq => needsAnswer(inq) && inq.email_status === 'sent' && !linkExpired(inq) ? 'Awaiting reply' : null
 
 /* Row actions: one "…" button that opens a small menu (drawn on top of everything, so it never hides behind the table) */
-function RowActions({ inq, onView, onWon, onLost, onResend, onQuote }) {
+function RowActions({ inq, onView, onWon, onLost, onResend, onQuote, onSchedule }) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState(null)
   const btnRef = useRef(null)
@@ -502,7 +506,7 @@ function RowActions({ inq, onView, onWon, onLost, onResend, onQuote }) {
   const place = useCallback(() => {
     const r = btnRef.current?.getBoundingClientRect()
     if (!r) return
-    const W = 200, H = isOpen(inq) ? 172 : 52
+    const W = 200, H = isOpen(inq) ? 212 : 52
     const below = window.innerHeight - r.bottom > H + 12
     setPos({ left: Math.max(8, Math.min(r.right - W, window.innerWidth - W - 8)), top: below ? r.bottom + 6 : r.top - H - 6, width: W })
   }, [inq])
@@ -545,7 +549,12 @@ function RowActions({ inq, onView, onWon, onLost, onResend, onQuote }) {
           </button>
           {isOpen(inq) && <>
             {/* Won is automatic: the client accepts the quotation from the email */}
-            {(canQuote(inq) || !lostLockReason(inq)) && <div className="my-1 h-px bg-slate-100" />}
+            {(canSchedule(inq) || canQuote(inq) || !lostLockReason(inq)) && <div className="my-1 h-px bg-slate-100" />}
+            {canSchedule(inq) && (
+              <button role="menuitem" onClick={pick(onSchedule)} className={`${item} text-emerald-700 hover:bg-emerald-50`}>
+                <CalendarPlus size={15} {...ICON} /> Set schedule
+              </button>
+            )}
             {canQuote(inq) && (
               <button role="menuitem" onClick={pick(onQuote)} className={`${item} text-emerald-700 hover:bg-emerald-50`}>
                 <Send size={15} {...ICON} /> {inq.quote_sent_at ? 'Send updated quotation' : 'Send quotation'}
@@ -615,6 +624,7 @@ export default function InquiriesPage() {
   const [services,     setServices]     = useState(REASONS)
   const [dupWarn,      setDupWarn]      = useState(null)   // possible duplicate found while saving
   const [quoteFor,     setQuoteFor]     = useState(null)   // inquiry to send the quotation for
+  const [scheduleFor,  setScheduleFor]  = useState(null)   // inquiry to set the ocular visit for
 
   const codeOf = useCallback(id => inquiries.find(x => String(x.id) === String(id))?.inquiry_code, [inquiries])
   const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3500) }
@@ -894,7 +904,7 @@ export default function InquiriesPage() {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-[28px] font-semibold text-slate-900 tracking-tight">Inquiries</h1>
-          <p className="text-sm text-slate-500 mt-1">Project requests. The client proceeds, we do the ocular visit and send the quotation; it’s won when the client accepts.</p>
+          <p className="text-sm text-slate-500 mt-1">Project requests. Set the ocular visit, then send the quotation; it’s won when the client accepts.</p>
         </div>
         <button onClick={() => { setForm(EMPTY_FORM); setShowForm(true) }} className={`${btnPrimary} self-start sm:self-auto`}>
           <Plus size={16} {...ICON} /> New inquiry
@@ -984,7 +994,8 @@ export default function InquiriesPage() {
                         onWon={() => setConfirm({ inq, type: 'won' })}
                         onLost={() => setConfirm({ inq, type: 'lost' })}
                         onResend={() => resendEmail(inq)}
-                        onQuote={() => setQuoteFor(inq)} />
+                        onQuote={() => setQuoteFor(inq)}
+                        onSchedule={() => setScheduleFor(inq)} />
                     </div>
                   </div>
                 </li>
@@ -1030,7 +1041,8 @@ export default function InquiriesPage() {
                             onWon={() => setConfirm({ inq, type: 'won' })}
                             onLost={() => setConfirm({ inq, type: 'lost' })}
                             onResend={() => resendEmail(inq)}
-                            onQuote={() => setQuoteFor(inq)} />
+                            onQuote={() => setQuoteFor(inq)}
+                            onSchedule={() => setScheduleFor(inq)} />
                         </div>
                       </td>
                     </tr>
@@ -1046,6 +1058,11 @@ export default function InquiriesPage() {
 
       {selected && <InquiryDetails inquiry={inquiries.find(x => x.id === selected.id) || selected} onClose={closeDrawer} codeOf={codeOf}
         onQuote={inq => { setSelected(null); setQuoteFor(inq) }} />}
+
+      {scheduleFor && (
+        <ScheduleModal inquiry={scheduleFor} onClose={() => setScheduleFor(null)}
+          onSaved={msg => { setScheduleFor(null); showToast(msg); loadInquiries(true) }} />
+      )}
 
       {quoteFor && (
         <QuoteModal inquiry={quoteFor} onClose={() => setQuoteFor(null)}
@@ -1302,6 +1319,146 @@ function QuoteModal({ inquiry, onClose, onSent, onError }) {
           <button onClick={close} disabled={busy} className={btnSecondary}>Cancel</button>
           <button onClick={send} disabled={busy} className={btnPrimary}>
             {busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} {...ICON} />}{busy ? 'Sending…' : 'Send to client'}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}
+// ── Set schedule: the admin books the ocular visit of a New inquiry ──
+const VISIT_LENGTHS = [
+  { v: 60, l: '1 hour' }, { v: 120, l: '2 hours' }, { v: 180, l: '3 hours' }, { v: 240, l: '4 hours' }, { v: 480, l: 'Whole day (8 hours)' },
+]
+const ymdLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const addMins = (time, mins) => {
+  const [h, m] = time.split(':').map(Number)
+  const t = h * 60 + m + mins
+  return `${String(Math.floor(t / 60) % 24).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`
+}
+
+function ScheduleModal({ inquiry, onClose, onSaved }) {
+  const minDate = ymdLocal(new Date(Date.now() + (DEMO_MODE ? 0 : 86400000)))   // from tomorrow
+  const [date,   setDate]   = useState('')
+  const [time,   setTime]   = useState('09:00')
+  const [length, setLength] = useState(120)
+  const [worker, setWorker] = useState('')
+  const [workers, setWorkers] = useState({ list: [], service: null, loading: false })
+  const [error,  setError]  = useState('')
+  const [busy,   setBusy]   = useState(false)
+  const close = useCallback(() => { if (!busy) onClose() }, [busy, onClose])
+  useEscapeAndLock(close)
+
+  const endTime = addMins(time || '09:00', Number(length) || 60)
+  const start = date && time ? `${date} ${time}:00` : ''
+  const end   = date && time ? `${date} ${endTime}:00` : ''
+  const weekend = date && !DEMO_MODE && [0, 6].includes(new Date(date + 'T00:00').getDay())
+
+  // Workers who can go: same service or a related license / certificate, free at that time
+  useEffect(() => {
+    let alive = true
+    setWorkers(w => ({ ...w, loading: true }))
+    apiGet('/api/schedules/workers.php', { inquiry_id: inquiry.id, start, end })
+      .then(d => { if (alive) setWorkers({ list: d.workers || [], service: d.service, loading: false }) })
+      .catch(() => { if (alive) setWorkers(w => ({ ...w, loading: false })) })
+    return () => { alive = false }
+  }, [inquiry.id, start, end])
+
+  const usable = w => !w.busy_with && w.matches && w.license_ok
+  const note = w => w.via_credential ? `has ${w.via_credential}` : ''
+  // Only workers who are available: right service (or related license / NC II), valid license, free at that time
+  const options = workers.list.filter(usable).sort((a, b) => a.full_name.localeCompare(b.full_name))
+  useEffect(() => { if (worker && !options.some(w => String(w.id) === String(worker))) setWorker('') }, [options.map(w => w.id).join()]) // eslint-disable-line react-hooks/exhaustive-deps
+  const chosen = workers.list.find(w => String(w.id) === String(worker))
+
+  const save = async () => {
+    setError('')
+    if (!date) return setError('Pick the date.')
+    if (date < minDate) return setError('Pick a date from tomorrow onwards.')
+    if (weekend) return setError('Site visits are Monday to Friday only.')
+    if (!time) return setError('Pick the start time.')
+    if (endTime <= time) return setError('The visit must end on the same day.')
+    if (!worker) return setError('Choose a worker.')
+    if (chosen && !usable(chosen)) return setError('This worker is not available. Choose another one.')
+    setBusy(true)
+    try {
+      const res = await apiPost('/api/inquiries/set-ocular.php', {
+        inquiry_id: inquiry.id, date, start_time: time, length: Number(length), worker_user_id: Number(worker),
+      })
+      if (res?.success === false) throw new Error(res.error)
+      onSaved(res?.message || 'Ocular visit set. The client got an email.')
+    } catch (e) {
+      setError(e?.response?.data?.error || e?.message || 'Could not set the schedule.')
+    }
+    setBusy(false)
+  }
+
+  const inputCls = 'w-full h-10 px-3 text-sm border border-slate-200 rounded-lg bg-white text-slate-900 shadow-sm focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20'
+  const labelCls = 'block text-sm font-medium text-slate-700 mb-1.5'
+
+  return createPortal(
+    <div className="fixed inset-0 z-[999] flex items-center justify-center p-4">
+      <div className="sc-fade absolute inset-0 bg-slate-900/20 backdrop-blur-[1px]" onClick={close} />
+      <div role="dialog" aria-modal="true" aria-labelledby="sched-title"
+        className="sc-pop relative w-full max-w-md bg-white rounded-2xl shadow-2xl ring-1 ring-slate-900/5 overflow-hidden">
+        <div className="flex items-start justify-between gap-3 px-6 pt-6 pb-4 border-b border-slate-100">
+          <div className="flex items-start gap-3.5">
+            <span className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0"><CalendarPlus size={18} {...ICON} /></span>
+            <div>
+              <h3 id="sched-title" className="text-lg font-semibold text-slate-900">Set ocular visit</h3>
+              <p className="text-sm text-slate-500 mt-0.5">{inquiry.inquiry_code} · {inquiry.full_name} · {inquiry.reason}</p>
+            </div>
+          </div>
+          <button onClick={close} aria-label="Close" className={iconBtn}><X size={18} {...ICON} /></button>
+        </div>
+
+        <div className="px-6 py-5 space-y-4">
+          {inquiry.address && (
+            <p className="flex items-start gap-1.5 text-xs text-slate-500"><MapPin size={13} {...ICON} className="mt-0.5 flex-shrink-0" />{inquiry.address}</p>
+          )}
+          <div>
+            <label htmlFor="sched-date" className={labelCls}>Date</label>
+            <input id="sched-date" type="date" min={minDate} value={date} onChange={e => setDate(e.target.value)} className={inputCls} />
+            {weekend && <p className="text-xs text-red-600 mt-1.5">Site visits are Monday to Friday only.</p>}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="sched-time" className={labelCls}>Start time</label>
+              <input id="sched-time" type="time" step={900} value={time} onChange={e => setTime(e.target.value)} className={inputCls} />
+            </div>
+            <div>
+              <label htmlFor="sched-len" className={labelCls}>Length</label>
+              <SelectBox value={length} onChange={v => setLength(Number(v))}>
+                {VISIT_LENGTHS.map(l => <option key={l.v} value={l.v}>{l.l}</option>)}
+              </SelectBox>
+              {time && <p className="text-xs text-slate-500 mt-1.5">Ends at {addMins(time, Number(length))}</p>}
+            </div>
+          </div>
+          <div>
+            <label htmlFor="sched-worker" className={labelCls}>Worker</label>
+            <SelectBox value={worker} onChange={setWorker}>
+              <option value="">{workers.loading && !workers.list.length ? 'Loading workers…'
+                : !date ? 'Pick the date first'
+                : options.length ? 'Select a worker' : 'No available worker at this time'}</option>
+              {date && options.map(w => (
+                <option key={w.id} value={w.id}>{w.full_name}{note(w) ? ` (${note(w)})` : ''}</option>
+              ))}
+            </SelectBox>
+            <p className="text-xs text-slate-500 mt-1.5 flex items-start gap-1.5">
+              <HardHat size={13} {...ICON} className="mt-0.5 flex-shrink-0" />
+              Only available workers: {workers.service || 'same service'} or a related license / NC II, a valid license, and free at this time.
+            </p>
+          </div>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            The client gets an email and an SMS with the date and time. No Saturdays, Sundays or holidays.
+          </p>
+          {error && <p className="flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={13} {...ICON} />{error}</p>}
+        </div>
+
+        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex justify-end gap-2">
+          <button onClick={close} disabled={busy} className={btnSecondary}>Cancel</button>
+          <button onClick={save} disabled={busy} className={btnPrimary}>
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <CalendarCheck size={16} {...ICON} />}{busy ? 'Saving…' : 'Set schedule'}
           </button>
         </div>
       </div>
