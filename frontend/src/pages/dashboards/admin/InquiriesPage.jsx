@@ -147,7 +147,7 @@ function StageBadge({ inquiry }) {
 }
 const ocularDone = inq => inq.ocular_status === 'Complete' || !!inq.ocular_checked_in
 /* The admin can send (or re-send) the quotation once the ocular visit happened */
-const canQuote = inq => inq.status === 'New' && !!inq.email && ['ocular', 'quotation', 'call_requested'].includes(inq.stage) && ocularDone(inq)
+const canQuote = inq => inq.status === 'New' && !!inq.email   // any time while New, even before the ocular visit
 const fmtSlot = (a, b) => {
   const s = parsePH(a), e = parsePH(b)
   if (!s) return null
@@ -158,7 +158,7 @@ function nextStep(inq) {
   if (inq.status !== 'New') return null
   // Older inquiries whose email still has the Yes / No buttons
   if (inq.stage === 'awaiting_reply' && inq.respond_expires_at && !inq.customer_answer) return 'Waiting for the client to answer the first email.'
-  if (!inq.ocular_id && (!inq.stage || inq.stage === 'awaiting_reply' || inq.stage === 'ocular')) return 'Set the ocular visit: … → Set schedule.'
+  if (!inq.ocular_id && (!inq.stage || inq.stage === 'awaiting_reply' || inq.stage === 'ocular')) return 'Set the ocular visit (… → Set schedule), or send the quotation (… → Send quotation).'
   if (inq.stage === 'ocular') {
     if (!inq.ocular_worker) return 'Assign a worker to the ocular visit in Site visits.'
     if (!ocularDone(inq)) return 'Waiting for the ocular visit. The worker checks in at the site.'

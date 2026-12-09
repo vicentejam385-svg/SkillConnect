@@ -329,7 +329,8 @@ function inquiryScheduleOcular(PDO $pdo, int $inquiryId, string $start, string $
                 'Ocular inspection for inquiry ' . inqCode($inq) . ' (' . $inq['reason'] . ').', SV_SCHEDULED, $now]);
     $visitId = (int)$pdo->lastInsertId();
     svLogProposal($pdo, $visitId, 'admin', 'final', $start, $end, (int)($actor['actor_user_id'] ?? 0) ?: null);
-    $pdo->prepare("UPDATE inquiries SET stage = 'ocular' WHERE id = ?")->execute([$inquiryId]);
+    // Don't undo a quotation that was already sent
+    $pdo->prepare("UPDATE inquiries SET stage = 'ocular' WHERE id = ? AND (stage IS NULL OR stage IN ('awaiting_reply', 'ocular'))")->execute([$inquiryId]);
 
     auditLog(array_merge($actor, [
         'action'       => 'CREATE',
@@ -373,13 +374,7 @@ function inquiryQuoteBlock(PDO $pdo, array $inq): ?string
 {
     if ((int)$inq['status_id'] !== INQ_STATUS_NEW) return 'This inquiry is already closed.';
     if (empty(trim((string)$inq['email']))) return 'This inquiry has no email address, so the quotation can’t be sent.';
-    if (!in_array($inq['stage'], ['ocular', 'quotation', 'call_requested'], true)) {
-        return 'Send the quotation after the client proceeds and the ocular visit is done.';
-    }
-    $v = inqOcularVisit($pdo, (int)$inq['id']);
-    if (!$v || ((int)$v['status_id'] !== SV_COMPLETE && empty($v['checkin_at']))) {
-        return 'Send the quotation after the ocular visit (the worker has to check in first).';
-    }
+    // The quotation can be sent any time while the inquiry is New (with or without an ocular visit)
     return null;
 }
 
@@ -414,7 +409,7 @@ function inquirySendQuote(PDO $pdo, array $inq, array $file): array
     $lines = [
         $again
             ? 'As discussed, here is the <strong>updated quotation</strong> for your project. It is attached to this email as a PDF.'
-            : 'Thank you for letting us visit your site. Your <strong>quotation</strong> is attached to this email as a PDF.',
+            : 'Thank you for your inquiry. Your <strong>quotation</strong> is attached to this email as a PDF.',
         'Please review it, then choose below. If you have questions, choose <strong>Request a call</strong> and we will call you.',
     ];
     $sent = inqSendMail($inq['email'], inqName($inq), ($again ? 'Updated quotation for ' : 'Your quotation for ') . $code,
