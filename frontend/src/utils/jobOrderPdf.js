@@ -86,6 +86,15 @@ async function buildJobOrderPdf(jo) {
     ['Created on', fDT(J.created_at)],
   ])
 
+  // ── Worker (name and specialization only; hidden when no worker is assigned) ──
+  if (W?.name) {
+    section('Worker')
+    kv([
+      ['Worker name', W.name],
+      ['Specialization', W.specialization],
+    ])
+  }
+
   // ── Customer ──
   section('Customer')
   kv([
@@ -111,8 +120,6 @@ async function buildJobOrderPdf(jo) {
       ...(I.answer ? [['Customer reply to email', `${I.answer === 'proceed' ? 'Yes, proceed' : 'No, cancel'} (${fDT(I.answer_at)})`]] : []),
     ])
   }
-
-  // (The "Assigned worker" section was removed from the client's report)
 
   // ── Timeline ──
   section('Timeline')
