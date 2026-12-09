@@ -7,6 +7,7 @@
 //   - Worker marked a job order finished
 //   - Nobody accepted a job offer within 24 hours
 //   - Site visit: worker checked in / visit missed (no check-in by the end time) / customer says the worker didn't come
+//   - Customer signed the contract of a Won inquiry (job order created)
 // Nothing extra is stored: the list is read from inquiries / job_orders. Only "read" is saved.
 require_once __DIR__ . '/../../cors.php';
 require_once __DIR__ . '/../../middleware/jwt.php';
@@ -124,6 +125,22 @@ try {
                 'who' => $r['client'] ?: 'The customer', 'text' => 'says the worker did not come to the ' . $what . ' for'];
         }
     }
+
+    // 7. Customer signed the contract of a Won inquiry (the job order was created)
+    $st = $pdo->prepare(
+        "SELECT i.id, i.inquiry_code, TRIM(CONCAT(i.first_name, ' ', i.last_name)) AS who, i.signed_at AS at,
+                (SELECT jo.id FROM job_orders jo WHERE jo.inquiry_id = i.id LIMIT 1) AS jo_id,
+                (SELECT jo.job_order_code FROM job_orders jo WHERE jo.inquiry_id = i.id LIMIT 1) AS jo_code
+         FROM inquiries i
+         WHERE i.signed_at IS NOT NULL AND i.signed_at >= ?"
+    );
+    $st->execute([$since]);
+    foreach ($st as $r) $items[] = [
+        'key' => 'inq-signed:' . $r['id'] . ':' . $r['at'], 'type' => 'contract_signed', 'at' => $r['at'],
+        'who' => $r['who'], 'text' => 'signed the contract for', 'subject' => $r['inquiry_code'],
+        'code' => $r['jo_code'] ? $r['jo_code'] . ' created' : $r['inquiry_code'],
+        'link' => '/admin/job-orders', 'target_id' => $r['jo_id'] ? (int)$r['jo_id'] : null,
+    ];
 
     // Newest first, at most 50
     usort($items, fn($a, $b) => strcmp((string)$b['at'], (string)$a['at']));

@@ -320,6 +320,7 @@ const NOTIF_TYPES = {
   visit_checkin:   { icon: Camera,        cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
   visit_missed:    { icon: CalendarX,     cls: 'bg-red-50 text-red-600 ring-red-100' },
   visit_denied:    { icon: AlertTriangle, cls: 'bg-red-50 text-red-600 ring-red-100' },
+  contract_signed: { icon: FileText,      cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
   // Customer bell
   c_inquiry_won:   { icon: ThumbsUp,      cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
   c_inquiry_lost:  { icon: XCircle,       cls: 'bg-slate-50 text-slate-500 ring-slate-200' },

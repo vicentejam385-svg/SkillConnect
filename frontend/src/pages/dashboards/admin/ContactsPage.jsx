@@ -5,9 +5,9 @@ import {
   Eye, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown,
   Mail, Phone, Smartphone, MapPin, Users, Briefcase, Building2,
   LayoutGrid, List, Copy, Check, ArrowUp, ArrowDown, ArrowUpDown, Loader2,
-  HardHat, CalendarDays, User, Clock, Power,
+  HardHat, CalendarDays, User, Clock, Power, FileText, Upload, Send, Hourglass, PenLine,
 } from 'lucide-react'
-import { apiGet, apiPost } from '../../../utils/api'
+import api, { apiGet, apiPost } from '../../../utils/api'
 import { createPortal } from 'react-dom'
 import { getMunicipalitiesByProvince, getBarangaysByMunicipality } from '../../../utils/phAddress'
 import { useAutoRefresh } from '../../../utils/useAutoRefresh'
@@ -92,6 +92,7 @@ const STATUS = {
   'Inactive':     ['bg-gray-50 text-gray-600 ring-gray-200',          'bg-gray-400'],
   'On Leave':     ['bg-orange-50 text-orange-700 ring-orange-200',    'bg-orange-500'],
   'Blacklisted':  ['bg-red-50 text-red-700 ring-red-200',             'bg-red-500'],
+  'Signed':       ['bg-emerald-50 text-emerald-700 ring-emerald-200', 'bg-emerald-500'],
 }
 
 function StatusBadge({ status }) {
@@ -369,7 +370,7 @@ function ConfirmDeactivate({ contact, busy, onCancel, onConfirm }) {
 }
 
 // ── Contact details modal ────────────────────────────────────────
-function ContactDrawer({ contact, jobOrders, onClose, onOpenJobOrders }) {
+function ContactDrawer({ contact, jobOrders, won = [], onClose, onOpenJobOrders, onContractSent, showToast }) {
   const [tab, setTab] = useState('overview')
   useEscapeAndLock(onClose)
 
@@ -413,7 +414,7 @@ function ContactDrawer({ contact, jobOrders, onClose, onOpenJobOrders }) {
 
         {/* Tabs */}
         <div className="px-6 border-b border-slate-200 flex gap-6 flex-shrink-0">
-          {[{ id: 'overview', label: 'Overview' }, { id: 'jobs', label: 'Job orders', count: jobOrders.length }].map(t => (
+          {[{ id: 'overview', label: 'Overview' }, { id: 'jobs', label: 'Job orders', count: jobOrders.length }, { id: 'contract', label: 'Contract', count: won.length }].map(t => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
@@ -503,6 +504,8 @@ function ContactDrawer({ contact, jobOrders, onClose, onOpenJobOrders }) {
                 </div>
               </section>
             </div>
+          ) : tab === 'contract' ? (
+            <ContractTab won={won} onSent={onContractSent} showToast={showToast} />
           ) : jobOrders.length === 0 ? (
             <EmptyState icon={ClipboardList} title="No job orders yet" text="Job orders created for this client will appear here." />
           ) : (
@@ -736,6 +739,7 @@ export default function ContactsPage() {
 
   const [contacts,   setContacts]   = useState([])
   const [jobOrders,  setJobOrders]  = useState([])
+  const [inquiries,  setInquiries]  = useState([])   // for the Contract tab (Won inquiries)
   const [loading,    setLoading]    = useState(true)
   const [search,     setSearch]     = useState('')
   const [typeFilter, setTypeFilter] = useState('all')
@@ -764,12 +768,14 @@ export default function ContactsPage() {
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true)
     try {
-      const [cData, joData] = await Promise.all([
+      const [cData, joData, iqData] = await Promise.all([
         apiGet('/api/contacts/list.php',   { per_page: 500 }),
         apiGet('/api/job-orders/list.php', { per_page: 500 }),
+        apiGet('/api/inquiries/list.php',  { per_page: 500, status: 'Won' }).catch(() => ({ inquiries: [] })),
       ])
       setContacts((cData.contacts || []).filter(c => c.type === 'client' || c.type === 'organisation'))
       setJobOrders(joData.job_orders || [])
+      setInquiries(iqData.inquiries || [])
     } catch { if (!quiet) showToast('Failed to load contacts.', 'error') }
     setLoading(false)
   }, [])
@@ -777,6 +783,9 @@ export default function ContactsPage() {
   useEffect(() => { load() }, [load])
   useAutoRefresh(() => load(true))   // new data shows up without refreshing the tab
   useEffect(() => { setPage(1) }, [search, typeFilter, statusFilter, perPage])
+
+  // Won inquiries per contact (one contract each)
+  const wonFor = useCallback(c => inquiries.filter(i => String(i.user_id) === String(c.id) && i.status === 'Won'), [inquiries])
 
   // Job orders per contact
   const jobsFor = useCallback(c => jobOrders.filter(jo =>
@@ -1085,6 +1094,9 @@ export default function ContactsPage() {
         <ContactDrawer
           contact={contacts.find(x => x.id === selected.id) || selected}
           jobOrders={jobsFor(selected)}
+          won={wonFor(selected)}
+          onContractSent={() => load(true)}
+          showToast={showToast}
           onClose={closeDrawer}
           onOpenJobOrders={() => {
             const jos = jobsFor(selected)
@@ -1104,5 +1116,163 @@ function Chip({ children, onRemove }) {
       {children}
       <button onClick={onRemove} aria-label="Remove filter" className="p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100"><X size={12} {...ICON} /></button>
     </span>
+  )
+}
+// ── Contract tab: one contract per Won inquiry ─────────────────
+const FILE_HOST = 'https://saddlebrown-swan-877763.hostingersite.com'
+const fileUrl = p => (p ? `${FILE_HOST}/${String(p).replace(/^\/+/, '')}` : null)
+const fmtPH = s => { const d = parsePH(s); return d ? fmtDay(d) : '' }
+
+function ContractTab({ won, onSent, showToast }) {
+  const [uploadFor, setUploadFor] = useState(null)
+  if (!won.length) {
+    return <EmptyState icon={FileText} title="No accepted inquiries" text="A contract can be sent once the client accepts the quotation (Won)." />
+  }
+  return (
+    <>
+      <ul className="space-y-2.5">
+        {won.map((inq, i) => {
+          const signed = !!inq.signed_at
+          const sent = !!inq.contract_path
+          return (
+            <li key={inq.id} className="sc-rise rounded-xl border border-slate-200 p-4" style={{ animationDelay: `${i * 30}ms` }}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-slate-900 tabular-nums">{inq.inquiry_code}</span>
+                  <span className="block text-xs text-slate-500 truncate">{inq.reason || 'Inquiry'}</span>
+                </span>
+                {signed
+                  ? <StatusBadge status="Signed" />
+                  : sent ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md ring-1 ring-inset text-xs font-medium bg-amber-50 text-amber-700 ring-amber-200"><Hourglass size={12} {...ICON} />Waiting for signature</span>
+                  : <span className="inline-flex items-center px-2 py-0.5 rounded-md ring-1 ring-inset text-xs font-medium bg-slate-50 text-slate-600 ring-slate-200">No contract yet</span>}
+              </div>
+
+              <p className="mt-2.5 text-xs text-slate-500">
+                {signed
+                  ? <>Signed {inq.signed_method === 'online' ? `online by ${inq.signed_name || 'the client'}` : 'by hand (uploaded)'} on {fmtPH(inq.signed_at)}.{inq.job_order_code ? <> Job order <span className="font-medium text-slate-700">{inq.job_order_code}</span> created.</> : null}</>
+                  : sent ? <>Sent {fmtPH(inq.contract_sent_at)}. The client signs it online or uploads a signed copy in My inquiries.</>
+                  : <>Upload the contract (PDF). The client gets it by email and SMS.</>}
+              </p>
+
+              <div className="mt-3 flex flex-wrap gap-2">
+                {sent && (
+                  <a href={fileUrl(inq.contract_path)} target="_blank" rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50">
+                    <Eye size={14} {...ICON} />Contract
+                  </a>
+                )}
+                {signed && inq.signed_contract_path && (
+                  <a href={fileUrl(inq.signed_contract_path)} target="_blank" rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium rounded-lg border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50">
+                    <PenLine size={14} {...ICON} />Signed copy
+                  </a>
+                )}
+                {!signed && (
+                  <button type="button" onClick={() => setUploadFor(inq)}
+                    className={`inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium rounded-lg shadow-sm ${sent ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}`}>
+                    <Upload size={14} {...ICON} />{sent ? 'Send a new contract' : 'Upload contract'}
+                  </button>
+                )}
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+      {uploadFor && (
+        <ContractUploadModal inquiry={uploadFor} again={!!uploadFor.contract_path}
+          onClose={() => setUploadFor(null)}
+          onSent={msg => { setUploadFor(null); showToast?.(msg); onSent?.() }} />
+      )}
+    </>
+  )
+}
+
+function ContractUploadModal({ inquiry, again, onClose, onSent }) {
+  const [file, setFile] = useState(null)
+  const [drag, setDrag] = useState(false)
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const inputRef = useRef(null)
+
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape' && !busy) { e.stopPropagation(); onClose() } }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [busy, onClose])
+
+  const pick = f => {
+    setError(null)
+    if (!f) return
+    if (f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) return setError('Choose a PDF file.')
+    if (f.size > 10 * 1024 * 1024) return setError('The file is too big. The limit is 10 MB.')
+    setFile(f)
+  }
+  const send = async () => {
+    if (!file) return setError('Choose the contract PDF.')
+    setBusy(true); setError(null)
+    try {
+      const fd = new FormData()
+      fd.append('inquiry_id', inquiry.id)
+      fd.append('contract', file)
+      const res = (await api.post('/api/inquiries/contract.php', fd, { headers: { 'Content-Type': 'multipart/form-data' } })).data
+      if (res?.success === false) throw new Error(res.error)
+      onSent(res?.message || 'Contract sent.')
+    } catch (e) { setError(e?.response?.data?.error || e?.message || 'Could not send the contract.') }
+    setBusy(false)
+  }
+
+  return createPortal(
+    <div className="fixed inset-0 z-[1001] flex items-center justify-center p-4">
+      <div className="sc-fade absolute inset-0 bg-slate-900/20 backdrop-blur-[1px]" onClick={() => !busy && onClose()} />
+      <div role="dialog" aria-modal="true" aria-labelledby="ctr-title"
+        className="sc-pop relative w-full max-w-md bg-white rounded-2xl shadow-2xl ring-1 ring-slate-900/5 overflow-hidden">
+        <div className="flex items-start justify-between gap-3 px-6 pt-6 pb-4 border-b border-slate-100">
+          <div className="flex items-start gap-3.5">
+            <span className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0"><FileText size={18} {...ICON} /></span>
+            <div>
+              <h3 id="ctr-title" className="text-lg font-semibold text-slate-900">{again ? 'Send a new contract' : 'Send contract'}</h3>
+              <p className="text-sm text-slate-500 mt-0.5">{inquiry.inquiry_code} · {inquiry.full_name} · {inquiry.reason}</p>
+            </div>
+          </div>
+          <button type="button" onClick={() => !busy && onClose()} aria-label="Close" className={iconBtn}><X size={18} {...ICON} /></button>
+        </div>
+        <div className="px-6 py-5 space-y-4">
+          <div role="button" tabIndex={0}
+            onClick={() => inputRef.current?.click()}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inputRef.current?.click() } }}
+            onDragOver={e => { e.preventDefault(); setDrag(true) }}
+            onDragLeave={() => setDrag(false)}
+            onDrop={e => { e.preventDefault(); setDrag(false); pick(e.dataTransfer.files?.[0]) }}
+            className={`flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-8 text-center cursor-pointer transition-colors
+              ${drag ? 'border-emerald-500 bg-emerald-50' : file ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-slate-50 hover:border-emerald-400'}`}>
+            <input ref={inputRef} type="file" accept="application/pdf,.pdf" className="sr-only" onChange={e => { pick(e.target.files?.[0]); e.target.value = '' }} />
+            {file ? (
+              <>
+                <span className="inline-flex items-center gap-2 text-sm font-medium text-slate-800"><FileText size={16} {...ICON} className="text-emerald-600" />{file.name}</span>
+                <span className="text-xs text-slate-400">{(file.size / 1024 / 1024).toFixed(2)} MB · click to choose another</span>
+              </>
+            ) : (
+              <>
+                <Upload size={22} {...ICON} className="text-slate-400" />
+                <span className="text-sm text-slate-700">Drop the contract PDF here or <span className="font-semibold text-emerald-700">browse</span></span>
+                <span className="text-xs text-slate-400">PDF only, up to 10 MB</span>
+              </>
+            )}
+          </div>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            The client gets an email with the contract attached and an SMS. They sign it online or upload a signed copy in My inquiries, and the job order is created then.
+            {again && ' This replaces the contract sent earlier.'}
+          </p>
+          {error && <p className="flex items-center gap-1.5 text-xs text-red-600"><AlertCircle size={13} {...ICON} />{error}</p>}
+        </div>
+        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex justify-end gap-2">
+          <button type="button" onClick={onClose} disabled={busy} className={btnSecondary}>Cancel</button>
+          <button type="button" onClick={send} disabled={busy || !file} className={btnPrimary}>
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} {...ICON} />}{busy ? 'Sending…' : 'Send to client'}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
   )
 }

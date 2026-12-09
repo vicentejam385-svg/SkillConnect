@@ -374,15 +374,7 @@ function inquiryQuoteBlock(PDO $pdo, array $inq): ?string
 {
     if ((int)$inq['status_id'] !== INQ_STATUS_NEW) return 'This inquiry is already closed.';
     if (empty(trim((string)$inq['email']))) return 'This inquiry has no email address, so the quotation can’t be sent.';
-    // The FIRST quotation can be sent any time while the inquiry is New.
-    // An UPDATED quotation only after the worker checked in at the ocular visit.
-    if ((int)$inq['quote_version'] > 0) {
-        $v = inqOcularVisit($pdo, (int)$inq['id']);
-        if (!$v) return 'Set the ocular visit first. The updated quotation can be sent after the worker checks in.';
-        if ((int)$v['status_id'] !== SV_COMPLETE && empty($v['checkin_at'])) {
-            return 'The updated quotation can be sent after the worker checks in at the ocular visit.';
-        }
-    }
+    // The quotation can be sent any time while the inquiry is New (with or without an ocular visit)
     return null;
 }
 
@@ -522,4 +514,56 @@ function jobReportNotify(PDO $pdo, int $jobOrderId): array
     $sms = inqSms($jo['mobile'], 'SkillConnect: Hi ' . mb_substr($name, 0, 15) . ', job order ' . $code
         . ' is complete. The completion report is in your email and account. - Emerald Builders');
     return ['email' => $sent ? 'sent' : (empty($jo['email']) ? 'skipped' : 'failed'), 'sms' => $sms];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 5. Contract of a Won inquiry (before the job order exists)
+//    Admin uploads it (Contacts → Contract), the client signs it online or by hand,
+//    and the job order is created when the signed copy arrives.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Email (contract attached) + SMS: the contract is ready to sign. */
+function inquiryContractNotify(PDO $pdo, int $inquiryId): array
+{
+    $inq = inqLoad($pdo, $inquiryId);
+    if (!$inq) return ['email' => 'skipped', 'sms' => 'skipped'];
+    $code = inqCode($inq);
+    $name = trim((string)$inq['first_name']) ?: 'Client';
+    $sent = false;
+    if (!empty($inq['email'])) {
+        $html = inqMailHtml($name, 'Your contract is ready', [
+            'The contract for your inquiry <strong>' . htmlspecialchars($code) . '</strong> is ready. It is attached to this email.',
+            '<strong>How to sign:</strong> sign in to SkillConnect and open <strong>My inquiries</strong>. You can <strong>sign it online</strong>, or download and print it, sign it by hand, and upload the signed copy (PDF or a clear photo).',
+            'We create your job order as soon as we receive the signed contract.',
+        ], inqMailRows(['Inquiry' => $code, 'Service' => $inq['reason'], 'Address' => $inq['address']])
+           . "<p style='text-align:center;margin:22px 0 4px'>" . inqMailButton('Sign the contract', JOB_OFFER_APP_URL . '/customer/inquiries') . "</p>");
+        $sent = inqSendMail($inq['email'], inqName($inq), 'Contract for your inquiry ' . $code, $html,
+            ['path' => inqAbsPath((string)$inq['contract_path']), 'name' => 'Contract ' . $code . '.pdf']);
+    }
+    $sms = inqSms($inq['mobile'], 'SkillConnect: Hi ' . mb_substr($name, 0, 15) . ', the contract for ' . $code
+        . ' is ready. Sign it in My inquiries. - Emerald Builders');
+    return ['email' => $sent ? 'sent' : (empty($inq['email']) ? 'skipped' : 'failed'), 'sms' => $sms];
+}
+
+/** Email + SMS: we received the signed contract and the job order is created. */
+function inquirySignedNotify(PDO $pdo, int $inquiryId, string $jobOrderCode): void
+{
+    try {
+        $inq = inqLoad($pdo, $inquiryId);
+        if (!$inq) return;
+        $code = inqCode($inq);
+        $name = trim((string)$inq['first_name']) ?: 'Client';
+        if (!empty($inq['email'])) {
+            $html = inqMailHtml($name, 'Your job order is created', [
+                'We received your signed contract for inquiry <strong>' . htmlspecialchars($code) . '</strong>. Thank you!',
+                'Your job order <strong>' . htmlspecialchars($jobOrderCode) . '</strong> is now created. We will schedule the work and keep you posted.',
+            ], inqMailRows(['Job order' => $jobOrderCode, 'Inquiry' => $code, 'Service' => $inq['reason'], 'Address' => $inq['address']])
+               . "<p style='text-align:center;margin:22px 0 4px'>" . inqMailButton('Open my job orders', JOB_OFFER_APP_URL . '/customer/job-orders') . "</p>");
+            inqSendMail($inq['email'], inqName($inq), 'We received your signed contract – ' . $jobOrderCode, $html);
+        }
+        inqSms($inq['mobile'], 'SkillConnect: Hi ' . mb_substr($name, 0, 15) . ', we received your signed contract. Job order '
+            . $jobOrderCode . ' is created. - Emerald Builders');
+    } catch (Throwable $e) {
+        error_log('[inquiry-flow] signed notice failed for inquiry ' . $inquiryId . ': ' . $e->getMessage());
+    }
 }
