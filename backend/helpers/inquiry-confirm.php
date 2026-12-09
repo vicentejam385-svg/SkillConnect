@@ -2,10 +2,9 @@
 // backend/helpers/inquiry-confirm.php
 // When a customer submits an inquiry online:
 //   1. SMS (Semaphore): "We received your inquiry … please check your email."  (no link: PH networks block links)
-//   2. Email (Brevo):   the inquiry details + "Yes, proceed" / "No, cancel" buttons.
-// The buttons open /inquiry-response?t=<private link>.
-//   Yes, proceed -> an ocular visit is booked (helpers/inquiry-flow.php).  No, cancel -> Lost.
-// Both answers are final.
+//   2. Email (Brevo):   the inquiry details (no buttons).
+// The inquiry stays New. The admin sets the ocular visit and the customer gets another email with the date.
+// The token / response helpers below are kept for older emails that still have the buttons.
 require_once __DIR__ . '/job-offers.php';        // Brevo email + app URL
 require_once __DIR__ . '/job-order-status.php';  // Manila time
 require_once __DIR__ . '/sms.php';               // Semaphore SMS
@@ -44,14 +43,13 @@ function inquiryAnswerState(array $inq): string
     return 'open';
 }
 
-/** The email with the two buttons. */
-function inquiryReceivedEmailHtml(array $inq, string $token): string
+/** The "we received your inquiry" email: the details only, no buttons. */
+function inquiryReceivedEmailHtml(array $inq): string
 {
     $e    = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
     $year = date('Y');
     $code = $inq['inquiry_code'] ?: ('#' . $inq['id']);
     $sent = (new DateTime($inq['created_at'] ?? 'now', new DateTimeZone('UTC')))->setTimezone(jobOrderTz())->format('F j, Y g:i A');
-    $days = INQ_LINK_DAYS;
     $rows = '';
     foreach ([
         'Inquiry'  => $code,
@@ -65,9 +63,6 @@ function inquiryReceivedEmailHtml(array $inq, string $token): string
         $rows .= "<tr><td style='padding:6px 0;color:#6b7280;font-size:13px;width:90px;vertical-align:top'>{$e($k)}</td>"
                . "<td style='padding:6px 0;color:#111827;font-size:14px'>" . nl2br($e($v)) . "</td></tr>";
     }
-    $yes = $e(inquiryResponseUrl($token, 'proceed'));
-    $no  = $e(inquiryResponseUrl($token, 'cancel'));
-
     return "<!DOCTYPE html><html><head><meta charset='UTF-8'></head>
 <body style=\"font-family:'Helvetica Neue',Arial,sans-serif;background:#f9fafb;margin:0;padding:0\">
   <div style='max-width:480px;margin:40px auto;background:#ffffff;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,0.08);overflow:hidden'>
@@ -79,26 +74,11 @@ function inquiryReceivedEmailHtml(array $inq, string $token): string
       <p style='color:#374151;font-size:15px;line-height:1.6;margin:0 0 14px'>Hi <strong>{$e($inq['first_name'])}</strong>,</p>
       <p style='color:#374151;font-size:15px;line-height:1.6;margin:0 0 18px'>Thank you for your inquiry. Here are the details you sent us:</p>
       <table style='width:100%;border-collapse:collapse;margin:0 0 20px;border-top:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb'>{$rows}</table>
-      <p style='color:#111827;font-size:15px;font-weight:600;line-height:1.6;margin:0 0 14px;text-align:center'>Do you want to proceed with this inquiry?</p>
-      <table role='presentation' style='width:100%;border-collapse:collapse;margin:0 0 8px'><tr>
-        <td style='padding:0 6px 0 0;width:50%'>
-          <a href='{$yes}' style='display:block;text-align:center;background:#059669;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 10px;border-radius:8px'>Yes, proceed</a>
-        </td>
-        <td style='padding:0 0 0 6px;width:50%'>
-          <a href='{$no}' style='display:block;text-align:center;background:#ffffff;color:#374151;text-decoration:none;font-weight:600;font-size:14px;padding:11px 10px;border-radius:8px;border:1px solid #d1d5db'>No, cancel</a>
-        </td>
-      </tr></table>
-      <!-- Backup links: plain text (not <a> tags), so Brevo does not swap them for its tracking link.
-           Most email apps still make them clickable; otherwise the customer can copy them. -->
-      <div style='margin:18px 0 0;padding:12px 14px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px'>
-        <p style='color:#374151;font-size:12px;font-weight:600;line-height:1.5;margin:0 0 8px'>Button not working? Copy one of these links into your browser:</p>
-        <p style='color:#6b7280;font-size:12px;line-height:1.5;margin:0 0 2px'>To proceed:</p>
-        <p style='color:#059669;font-size:11px;line-height:1.5;margin:0 0 8px;word-break:break-all;font-family:Consolas,Menlo,monospace'>{$yes}</p>
-        <p style='color:#6b7280;font-size:12px;line-height:1.5;margin:0 0 2px'>To cancel:</p>
-        <p style='color:#059669;font-size:11px;line-height:1.5;margin:0;word-break:break-all;font-family:Consolas,Menlo,monospace'>{$no}</p>
-      </div>
+      <p style='color:#374151;font-size:15px;line-height:1.6;margin:0 0 8px'>
+        Our team will review your inquiry and contact you to set a schedule for the <strong>ocular visit</strong>.
+        You will get another email with the date and time.
+      </p>
       <p style='color:#6b7280;font-size:12px;line-height:1.6;margin:16px 0 0;text-align:center'>
-        These buttons and links work for {$days} days. If you proceed, we will schedule an ocular visit and send you the date.
         If you didn't send this inquiry, you can ignore this email.
       </p>
     </div>
@@ -123,13 +103,11 @@ function inquiryNotifyReceived(PDO $pdo, int $inquiryId): array
         if (!$inq) return $result;
 
         $code  = $inq['inquiry_code'] ?: ('#' . $inquiryId);
-        $token = bin2hex(random_bytes(32));
-        $exp   = (new DateTime('now', jobOrderTz()))->modify('+' . INQ_LINK_DAYS . ' days')->format('Y-m-d H:i:s');
 
-        // 1. Email with the buttons
+        // 1. Email with the details (no buttons)
         if (!empty($inq['email'])) {
             $ok = jobOfferSendMail($inq['email'], trim($inq['first_name'] . ' ' . $inq['last_name']),
-                'We received your inquiry ' . $code . ' – please confirm', inquiryReceivedEmailHtml($inq, $token));
+                'We received your inquiry ' . $code, inquiryReceivedEmailHtml($inq));
             $result['email'] = $ok ? 'sent' : 'failed';
         }
 
@@ -153,7 +131,7 @@ function inquiryNotifyReceived(PDO $pdo, int $inquiryId): array
                 $msg = 'SkillConnect: Hi ' . mb_substr($first, 0, 15) . ', we received your inquiry ' . $code
                      . ' (' . mb_substr((string)$inq['reason'], 0, 25) . '). '
                      . ($result['email'] === 'sent'
-                         ? 'Please check your email to confirm.'
+                         ? 'Please check your email.'
                          : 'Our team will contact you to confirm.')
                      . ' - Emerald Builders';
                 $sms = smsSend($mobile, $msg);
@@ -164,15 +142,9 @@ function inquiryNotifyReceived(PDO $pdo, int $inquiryId): array
             $smsError = 'No valid mobile number.';
         }
 
-        $pdo->prepare(
-            "UPDATE inquiries SET respond_token_hash = ?, respond_expires_at = ?, sms_status = ?, sms_error = ?, email_status = ?,
-                    stage = COALESCE(stage, 'awaiting_reply')
-             WHERE id = ?"
-        )->execute([
-            $result['email'] === 'sent' ? hash('sha256', $token) : null,
-            $result['email'] === 'sent' ? $exp : null,
-            $result['sms'], $smsError, $result['email'], $inquiryId,
-        ]);
+        // Stays "New" for the admin (no customer reply is waited for)
+        $pdo->prepare("UPDATE inquiries SET sms_status = ?, sms_error = ?, email_status = ? WHERE id = ?")
+            ->execute([$result['sms'], $smsError, $result['email'], $inquiryId]);
     } catch (Throwable $e) {
         error_log('[SkillConnect] inquiry notify failed for #' . $inquiryId . ': ' . $e->getMessage());
     }
