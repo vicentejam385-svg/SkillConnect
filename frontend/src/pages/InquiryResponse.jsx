@@ -128,7 +128,7 @@ export default function InquiryResponse() {
                 <p className="flex items-start gap-2.5 text-sm text-slate-700">
                   <CheckCircle2 size={18} {...ICON} className="text-emerald-600 flex-shrink-0 mt-0.5" />
                   {inq.decision === 'won'
-                    ? 'You accepted the quotation and your job order is created. Sign in to SkillConnect to follow your project. New clients receive their login details by email.'
+                    ? 'You accepted the quotation. Next, we will send you the contract. New clients receive their SkillConnect login details by email.'
                     : inq.decision === 'lost' || inq.answer === 'cancel'
                       ? 'This inquiry is closed. If this was a mistake, please contact us or send a new inquiry.'
                       : isQuote && inq.answer === 'call'
@@ -161,7 +161,7 @@ export default function InquiryResponse() {
                   {choice === 'proceed' && (
                     <p className="mt-3 flex items-start gap-1.5 text-xs text-slate-600">
                       <AlertCircle size={14} {...ICON} className="text-slate-400 flex-shrink-0 mt-px" />
-                      {isQuote ? 'We will create your job order and email your SkillConnect login details. This can’t be undone.'
+                      {isQuote ? 'We will email your SkillConnect login details (or a confirmation if you already have an account). This can’t be undone.'
                         : 'We will book an ocular visit and send you the date by email and SMS.'}
                     </p>
                   )}

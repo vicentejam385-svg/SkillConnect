@@ -184,15 +184,15 @@ try {
         // e.g. the email belongs to a staff account: keep the answer for the admin
         $pdo->prepare("UPDATE inquiries SET quote_answer = 'proceed', quote_answer_at = ? WHERE id = ? AND status_id = ?")
             ->execute([$now, $id, INQ_STATUS_NEW]);
-        echo json_encode(['success' => true, 'message' => 'Thank you! Our team will contact you to set up your job order.', 'inquiry' => $reload()]);
+        echo json_encode(['success' => true, 'message' => 'Thank you! Our team will contact you about the next steps.', 'inquiry' => $reload()]);
         exit;
     }
-    inquiryJobOrderCreatedMail($pdo, (int)$res['job_order_id']);
+    // No job order yet: it is created later, after the contract is signed
     echo json_encode([
         'success' => true,
         'message' => $res['new_account']
-            ? 'Thank you! Your job order is created. We emailed your SkillConnect login details so you can follow your project and sign the contract.'
-            : 'Thank you! Your job order is created and added to your SkillConnect account. Sign in to follow your project.',
+            ? 'Thank you for accepting the quotation! We emailed your SkillConnect login details. Next, we will send you the contract.'
+            : 'Thank you for accepting the quotation! We sent a confirmation to your email. Sign in to your SkillConnect account; next, we will send you the contract.',
         'inquiry' => $reload(),
     ]);
 } catch (PDOException $e) {
