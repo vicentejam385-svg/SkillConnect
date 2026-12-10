@@ -687,8 +687,9 @@ export default function LandingPage() {
 
       {/* ══════════════ HERO ══════════════ */}
       <section id="home" className="relative min-h-screen flex items-center overflow-hidden bg-slate-900" style={{ minHeight: '100svh' }}>
-        <img src="https://images.unsplash.com/photo-1504307651254-35680f356dfd?auto=format&fit=crop&w=1800&q=75" alt="" aria-hidden="true"
-          className="lp-zoom absolute inset-0 w-full h-full object-cover" />
+        {/* Hero photo: saved in public/images/hero.jpg. object-[68%_center] keeps the worker (right side) in view on every screen size */}
+        <img src="/images/hero.jpg" alt="" aria-hidden="true" fetchPriority="high"
+          className="lp-zoom absolute inset-0 w-full h-full object-cover object-[68%_center]" />
         <div className="absolute inset-0 bg-gradient-to-r from-slate-950/95 via-slate-900/80 to-emerald-900/50" />
         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent" />
 
@@ -849,7 +850,10 @@ export default function LandingPage() {
             </nav>
           </div>
           <div className="mt-8 pt-6 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-            <p>© {new Date().getFullYear()} Emerald Builders & Construction. All rights reserved. · Serving Metro Manila only.</p>
+            <div className="text-center sm:text-left">
+              <p>© {new Date().getFullYear()} Emerald Builders & Construction. All rights reserved. · Serving Metro Manila only.</p>
+              <p className="mt-1 text-[11px] text-slate-600">Hero photo: Pencil Design Studio · used for academic purposes</p>
+            </div>
             <button onClick={() => scrollTo('home')} className="hover:text-emerald-400 transition-colors">Back to top ↑</button>
           </div>
         </div>

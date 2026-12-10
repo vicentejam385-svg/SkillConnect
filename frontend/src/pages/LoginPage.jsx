@@ -162,9 +162,9 @@ export default function LoginPage() {
       {/* ── LEFT PANEL (desktop) ── */}
       <aside className="hidden lg:flex lg:w-[46%] relative overflow-hidden bg-slate-900">
         <img
-          src="https://images.unsplash.com/photo-1504307651254-35680f356dfd?auto=format&fit=crop&w=1400&q=70"
+          src="/images/hero.jpg"
           alt="" aria-hidden="true"
-          className="lg-zoom absolute inset-0 w-full h-full object-cover"
+          className="lg-zoom absolute inset-0 w-full h-full object-cover object-[68%_center]"
         />
         <div className="absolute inset-0 bg-gradient-to-br from-slate-950/95 via-slate-900/85 to-emerald-900/70" />
 
