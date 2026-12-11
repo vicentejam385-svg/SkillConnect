@@ -3,7 +3,7 @@
 // DEMO MODE (capstone defense): site visit and job order dates only block past dates.
 // Weekends, holidays and the "3 days" rules are turned off. Set to false after the defense
 // (and DEMO_MODE in frontend/src/utils/demo.js too). Contract days are still counted as working days.
-if (!defined('DEMO_MODE')) define('DEMO_MODE', true);
+if (!defined('DEMO_MODE')) define('DEMO_MODE', false);
 // backend/helpers/holidays.php
 // Philippine non-working days used to block job order start dates (together with Saturdays and Sundays).
 // 2026 and 2027 follow the official proclamations (Proc. 1006 s. 2025 for 2026; the 2027 list).
