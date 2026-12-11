@@ -938,7 +938,7 @@ function VisitForm({ initial, jobs, onClose, onSaved, onError }) {
 
   return (
     <Modal onClose={() => !saving && onClose()} width="max-w-xl">
-      <ModalHeader icon={CalendarClock} title={editing ? `Edit ${editing.schedule_code || 'visit'}` : 'Plan site visit'}
+      <ModalHeader icon={CalendarClock} title={editing ? `Reschedule ${editing.schedule_code || 'visit'}` : 'Plan site visit'}
         subtitle={editing?.waiting_for ? 'Saving sets this as the final date. The worker and the customer are told.' : viaCustomer ? 'Monday to Friday. The customer gets an email to confirm the date first.' : 'Monday to Friday. The worker gets an Inbox message and an email.'}
         onClose={() => !saving && onClose()} />
 
