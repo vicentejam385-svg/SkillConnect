@@ -648,7 +648,7 @@ function VisitDetails({ visit, onClose, onEdit, onStatus, onOpenJob, onFinal, on
           <div className="flex flex-wrap gap-2">
             <button onClick={() => setConfirm('cancel')} className="inline-flex items-center gap-1.5 h-9 px-3 text-sm font-medium text-red-600 hover:bg-red-50 rounded-lg"><Ban size={15} {...ICON} />Cancel visit</button>
             <span className="flex-1" />
-            {!legacy && <button onClick={onEdit} className={btnSecondary}><Pencil size={15} {...ICON} />Edit</button>}
+            {!legacy && <button onClick={onEdit} className={btnSecondary}><Pencil size={15} {...ICON} />Reschedule</button>}
             {agreeing
               ? <button onClick={() => setConfirm('final')} className={btnPrimary}><CalendarDays size={16} {...ICON} />Set final date</button>
               : <button onClick={() => setConfirm('complete')} disabled={!visit.checked_in}
